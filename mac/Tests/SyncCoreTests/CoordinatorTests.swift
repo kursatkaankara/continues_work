@@ -59,6 +59,11 @@ final class CoordinatorTests: XCTestCase {
         return (mac, phone)
     }
 
+    /// The device's persisted state document.
+    private func doc(_ d: Device) -> StateDoc? {
+        d.store.get("state").flatMap { ProtocolJSON.decode(StateDoc.self, Data($0.utf8)) }
+    }
+
     private func startVideo(_ d: Device, _ link: String) {
         d.c.submitLink(link)
         scheduler.runCurrent()
@@ -241,7 +246,7 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertFalse(mac.ui.localPlaying, "mac yields")
         XCTAssertTrue(mac.ui.remoteOwns)
         XCTAssertFalse(phone.ui.remoteOwns)
-        XCTAssertEqual(mac.store.get("state"), phone.store.get("state"), "both converge on one document")
+        XCTAssertEqual(doc(mac), doc(phone), "both converge on one document")
     }
 
     func testEndedSessionIsNotRevivedByConcurrentTakeover() {
@@ -261,7 +266,7 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertNil(mac.ui.session)
         XCTAssertNil(phone.ui.session, "the end must win on the phone too")
         XCTAssertFalse(phone.ui.localPlaying)
-        XCTAssertEqual(mac.store.get("state"), phone.store.get("state"), "both converge on one document")
+        XCTAssertEqual(doc(mac), doc(phone), "both converge on one document")
         XCTAssertEqual(phone.ui.history.count, 1)
     }
 
@@ -288,7 +293,7 @@ final class CoordinatorTests: XCTestCase {
             }
             broker.flush()
             settle()
-            XCTAssertEqual(mac.store.get("state"), phone.store.get("state"), "seed \(seed): same document")
+            XCTAssertEqual(doc(mac), doc(phone), "seed \(seed): same document")
             XCTAssertFalse(mac.ui.localPlaying && phone.ui.localPlaying, "seed \(seed): only one device plays")
             if let pb = mac.ui.playback, pb.playing {
                 let owner = pb.device == mac.c.deviceId ? mac : phone

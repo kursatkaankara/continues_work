@@ -171,6 +171,7 @@ public enum Timing {
 public enum ProtocolJSON {
     public static func encode<T: Encodable>(_ value: T) -> Data {
         let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys] // deterministic output
         return (try? e.encode(value)) ?? Data()
     }
 
