@@ -1,0 +1,213 @@
+name: Build & Release
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CW_VERSION: 1.0.${{ github.run_number }}
+  CW_BUILD_NUMBER: ${{ github.run_number }}
+  DEFAULT_BROKERS: wss://broker.emqx.io:8084/mqtt,wss://broker.hivemq.com:8884/mqtt
+
+jobs:
+  android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Local MQTT broker for integration tests
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mosquitto
+          mosquitto -c ../ci/mosquitto.conf -d
+          sleep 1
+          echo "CW_MQTT_TEST_URLS=ws://127.0.0.1:9001" >> "$GITHUB_ENV"
+
+      - name: Use signing key from secrets (optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CW_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.CW_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CW_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.CW_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No CW_KEYSTORE_BASE64 secret: using the keystore in the repository."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "CW_KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
+            echo "CW_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "CW_KEY_ALIAS=$KEY_ALIAS"
+            echo "CW_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Core tests
+        run: ./gradlew --no-daemon :core:test
+
+      - name: Build APK
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk "../out/ContinueWatch-android-$CW_VERSION.apk"
+          ls -la ../out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+          if-no-files-found: error
+
+      - name: Public broker check (informational)
+        continue-on-error: true
+        env:
+          CW_MQTT_TEST_URLS: ${{ env.DEFAULT_BROKERS }}
+        run: ./gradlew --no-daemon :core:test --tests '*MqttIntegrationTest*'
+
+  macos:
+    name: macOS (app)
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mac
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Local MQTT broker for integration tests
+        continue-on-error: true
+        run: |
+          brew install mosquitto
+          "$(brew --prefix)/opt/mosquitto/sbin/mosquitto" -c ../ci/mosquitto.conf -d
+          sleep 1
+          echo "CW_MQTT_TEST_URLS=ws://127.0.0.1:9001" >> "$GITHUB_ENV"
+
+      - name: SyncCore tests
+        run: swift test
+
+      - name: Build app (universal), DMG and zip
+        run: scripts/build-app.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: |
+            mac/dist/*.dmg
+            mac/dist/*.zip
+          if-no-files-found: error
+
+      - name: Smoke test (launch + screenshot)
+        continue-on-error: true
+        run: ../ci/mac-smoke.sh "dist/Continue Watch.app" ../smoke-mac
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-mac
+          path: smoke-mac
+          if-no-files-found: ignore
+
+      - name: Public broker check (informational)
+        continue-on-error: true
+        run: CW_MQTT_TEST_URLS="$DEFAULT_BROKERS" swift test --filter IntegrationTests
+
+  android-smoke:
+    name: Android emulator smoke test
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
+          script: bash ci/android-smoke.sh "$(ls apk/*.apk | head -n 1)" smoke-android
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-android
+          path: smoke-android
+          if-no-files-found: ignore
+
+  release:
+    name: GitHub Release
+    needs: [android, macos]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{android-apk,macos-app}'
+          path: out
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la out
+          TAG="v$CW_VERSION"
+          sed "s/__VERSION__/$CW_VERSION/g" ci/release-notes.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Continue Watch $CW_VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest

@@ -1,0 +1,223 @@
+import Foundation
+import XCTest
+@testable import SyncCore
+
+/// Same scenarios as android/core CoordinatorTest, on a virtual clock.
+final class CoordinatorTests: XCTestCase {
+    final class Device {
+        let player: FakePlayer
+        let store: MemStore
+        var transports: [FakeTransport] = []
+        var c: Coordinator!
+        var ui: UiState { c.state }
+
+        init(_ scheduler: ManualScheduler, _ broker: FakeBroker, _ name: String, _ platform: String, store: MemStore = MemStore()) {
+            self.store = store
+            player = FakePlayer(scheduler)
+            c = Coordinator(store: store, player: player, titleFetcher: FakeTitles(),
+                            transportFactory: { [unowned self] _ in
+                                let t = FakeTransport(broker)
+                                self.transports.append(t)
+                                return t
+                            },
+                            scheduler: scheduler, platform: platform, defaultDeviceName: name)
+            player.coordinator = c
+        }
+    }
+
+    var scheduler: ManualScheduler!
+    var broker: FakeBroker!
+
+    override func setUp() {
+        scheduler = ManualScheduler()
+        broker = FakeBroker()
+    }
+
+    private func settle() {
+        scheduler.runCurrent()
+        scheduler.advance(ms: Int64((Timing.retainedWait + Timing.republishDebounce) * 1000) + 100)
+    }
+
+    private func play(_ d: Device, _ seconds: Int) {
+        for _ in 0..<seconds {
+            scheduler.advance(ms: 1000)
+            d.player.advance(1)
+            scheduler.runCurrent()
+        }
+    }
+
+    private func pair() -> (Device, Device) {
+        let mac = Device(scheduler, broker, "MacBook", "mac")
+        let phone = Device(scheduler, broker, "Pixel", "android")
+        let code = mac.c.createPairing()
+        XCTAssertTrue(phone.c.joinPairing(PairingCode.format(code).lowercased()))
+        mac.c.start()
+        phone.c.start()
+        mac.c.onPlayerReady()
+        phone.c.onPlayerReady()
+        settle()
+        return (mac, phone)
+    }
+
+    private func startVideo(_ d: Device, _ link: String) {
+        d.c.submitLink(link)
+        scheduler.runCurrent()
+        XCTAssertNotNil(d.ui.pendingStart)
+        d.c.confirmStart()
+        scheduler.runCurrent()
+    }
+
+    func testPairedDevicesSeeEachOther() {
+        let (mac, phone) = pair()
+        XCTAssertEqual(mac.ui.linksUp, 1)
+        XCTAssertEqual(mac.ui.peers.filter { $0.online }.map { $0.name }, ["Pixel"])
+        XCTAssertEqual(phone.ui.peers.filter { $0.online }.map { $0.name }, ["MacBook"])
+        phone.transports.last!.crash()
+        scheduler.runCurrent()
+        XCTAssertFalse(mac.ui.peers[0].online)
+    }
+
+    func testVideoSessionSyncsAndLocksBothDevices() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk?t=20")
+        XCTAssertTrue(mac.player.log.contains("load abcdefghijk 20"))
+        XCTAssertEqual(mac.ui.session?.title, "Video abcdefghijk")
+        play(mac, 30)
+        XCTAssertEqual(phone.ui.session?.id, mac.ui.session?.id)
+        XCTAssertTrue(phone.ui.remoteOwns)
+        XCTAssertEqual(phone.ui.playback?.playing, true)
+        XCTAssertTrue(phone.player.log.contains { $0.hasPrefix("cue abcdefghijk") })
+        phone.c.submitLink("https://youtu.be/ABCDEFGHIJK")
+        scheduler.runCurrent()
+        XCTAssertNil(phone.ui.pendingStart)
+        XCTAssertTrue(phone.ui.notice?.text.contains("🔒") ?? false)
+    }
+
+    func testHandoffToPhoneAndBack() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 40)
+        phone.c.continueHere()
+        scheduler.runCurrent()
+        let load = phone.player.log.last { $0.hasPrefix("load") }!
+        XCTAssertLessThanOrEqual(abs(Int(load.split(separator: " ").last!)! - 40), 1, load)
+        XCTAssertTrue(phone.ui.localPlaying)
+        XCTAssertFalse(mac.ui.localPlaying)
+        XCTAssertEqual(mac.player.log.last, "pause")
+        XCTAssertTrue(mac.ui.remoteOwns)
+
+        play(phone, 25)
+        mac.player.play()
+        scheduler.runCurrent()
+        let seek = mac.player.log.last { $0.hasPrefix("seek") }!
+        XCTAssertLessThanOrEqual(abs(Int(seek.split(separator: " ").last!)! - 65), 1, seek)
+        XCTAssertTrue(mac.ui.localPlaying)
+        XCTAssertFalse(phone.ui.localPlaying)
+        XCTAssertEqual(phone.ui.playback?.device, mac.c.deviceId)
+    }
+
+    func testBackgroundPublishesPausedPosition() {
+        let (mac, phone) = pair()
+        startVideo(phone, "https://youtu.be/abcdefghijk")
+        play(phone, 12)
+        phone.c.onBackground()
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.ui.playback?.playing, false)
+        XCTAssertEqual(mac.ui.playback?.position, 12)
+        XCTAssertEqual(mac.ui.peers.first?.online, false)
+    }
+
+    func testPlaylistNavigationAndCompletion() {
+        let (mac, phone) = pair()
+        let ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]
+        mac.player.playlists = ["PLtestlist123": ids]
+        mac.c.submitLink("https://www.youtube.com/watch?v=bbbbbbbbbbb&list=PLtestlist123&index=2")
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.ui.pendingStart?.startIndex, 1)
+        XCTAssertEqual(mac.ui.pendingStart?.title, "Liste PLtestlist123")
+        mac.c.confirmStart()
+        scheduler.runCurrent()
+        XCTAssertEqual(phone.ui.session?.items, ids)
+        XCTAssertEqual(phone.ui.currentIndex, 1)
+        mac.player.end()
+        scheduler.runCurrent()
+        XCTAssertEqual(phone.ui.currentIndex, 2)
+        XCTAssertEqual(phone.ui.session?.watched, [1])
+        mac.player.end()
+        scheduler.runCurrent()
+        XCTAssertNil(mac.ui.session)
+        XCTAssertNil(phone.ui.session)
+        XCTAssertEqual(phone.ui.history.first?.status, SessionStatus.completed)
+        XCTAssertEqual(phone.ui.history.first?.watchedCount, 2)
+        phone.c.submitLink("https://youtu.be/ddddddddddd")
+        scheduler.runCurrent()
+        XCTAssertNotNil(phone.ui.pendingStart)
+    }
+
+    func testForeignVideoIsReplaced() {
+        let (mac, _) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 10)
+        mac.player.userOpensForeign("zzzzzzzzzzz")
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.player.log.last, "load abcdefghijk 10")
+        XCTAssertEqual(mac.player.videoId, "abcdefghijk")
+    }
+
+    func testForceEndNeedsConfirmationWord() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        XCTAssertFalse(mac.c.forceEnd("tamam"))
+        XCTAssertNotNil(mac.ui.session)
+        XCTAssertTrue(phone.c.forceEnd("BİTİR"))
+        scheduler.runCurrent()
+        XCTAssertNil(mac.ui.session)
+        XCTAssertEqual(mac.ui.history.first?.status, SessionStatus.ended)
+    }
+
+    func testLateDeviceReceivesEncryptedRetainedState() {
+        let mac = Device(scheduler, broker, "MacBook", "mac")
+        let code = mac.c.createPairing()
+        mac.c.start()
+        mac.c.onPlayerReady()
+        settle()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 15)
+        let phone = Device(scheduler, broker, "Pixel", "android")
+        XCTAssertTrue(phone.c.joinPairing(code))
+        phone.c.start()
+        phone.c.onPlayerReady()
+        settle()
+        XCTAssertEqual(phone.ui.session?.id, mac.ui.session?.id)
+        for payload in broker.retained.values {
+            XCTAssertFalse(String(decoding: payload, as: UTF8.self).contains("abcdefghijk"))
+        }
+    }
+
+    func testOlderRetainedDocumentIsRepaired() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 3)
+        let crypto = ChannelCrypto(code: mac.ui.pairingCode!)
+        let stale = StateDoc(rev: 1, origin: "old-device")
+        broker.publish("\(crypto.topicBase)/state", crypto.seal(ProtocolJSON.encode(stale)), retain: true)
+        settle()
+        let retained = crypto.open(broker.retained["\(crypto.topicBase)/state"]!)!
+        let doc = ProtocolJSON.decode(StateDoc.self, retained)!
+        XCTAssertGreaterThan(doc.rev, 1)
+        XCTAssertNotNil(doc.session)
+        XCTAssertNotNil(phone.ui.session)
+    }
+
+    func testWorksWithoutPairing() {
+        let solo = Device(scheduler, broker, "Solo", "mac")
+        solo.c.start()
+        solo.c.onPlayerReady()
+        startVideo(solo, "abcdefghijk")
+        XCTAssertTrue(solo.ui.localPlaying)
+        XCTAssertEqual(solo.ui.linksTotal, 0)
+        solo.player.end()
+        scheduler.runCurrent()
+        XCTAssertNil(solo.ui.session)
+    }
+}

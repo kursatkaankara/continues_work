@@ -1,0 +1,119 @@
+{
+  "crypto": {
+    "code": "ABCDE23456FGHJK789MN",
+    "codeInputs": [
+      "abcde-23456-fghjk-789mn",
+      " ABCDE 23456 FGHJK 789MN ",
+      "ABCDE23456FGHJK789MN"
+    ],
+    "invalidCodes": [
+      "ABCDE23456FGHJK789M",
+      "ABCDE23456FGHJK789M0",
+      "ABCDE23456FGHJK789MNP",
+      "ABCDE23456FGHJK789MI",
+      ""
+    ],
+    "formatted": "ABCDE-23456-FGHJK-789MN",
+    "keyHex": "a578b0e2ca1170cc10446ed346bf12d8adab8461c40c26c75a849d8e17645b4f",
+    "topicId": "58f4862fdaac89978f373f4a46ec6b8a",
+    "nonceHex": "000102030405060708090a0b",
+    "plaintext": "{\"v\":1,\"rev\":7,\"origin\":\"dev-a\"}",
+    "sealedBase64": "AQABAgMEBQYHCAkKCxaXQ1JeCWr+dddcmJWUvu+1AEMLLMbeuqtFyhNYDNfvP8EUfaZpjdD1xvCVxnLwzg=="
+  },
+  "stateDoc": "{\"v\": 1, \"rev\": 42, \"origin\": \"mac-1234\", \"session\": {\"id\": \"8f0e7c1a-1111-4222-8333-944455556666\", \"kind\": \"playlist\", \"title\": \"Swift dersleri\", \"playlistId\": \"PLabcdefghij12\", \"items\": [\"dQw4w9WgXcQ\", \"abcdefghijk\", \"ABCDEFGHIJK\"], \"watched\": [0], \"status\": \"active\", \"createdAt\": 1765500000000}, \"playback\": {\"index\": 1, \"position\": 123.5, \"duration\": 600, \"playing\": true, \"rate\": 1.25, \"at\": 1765500123000, \"device\": \"mac-1234\", \"deviceName\": \"MacBook\"}, \"futureField\": {\"ignored\": true}}",
+  "urls": [
+    {
+      "in": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "video": "dQw4w9WgXcQ"
+    },
+    {
+      "in": "https://youtu.be/dQw4w9WgXcQ?t=42",
+      "video": "dQw4w9WgXcQ",
+      "start": 42
+    },
+    {
+      "in": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s",
+      "video": "dQw4w9WgXcQ",
+      "start": 90
+    },
+    {
+      "in": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1h2m3s",
+      "video": "dQw4w9WgXcQ",
+      "start": 3723
+    },
+    {
+      "in": "https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabcdefghij12&index=4",
+      "video": "dQw4w9WgXcQ",
+      "playlist": "PLabcdefghij12",
+      "index": 4
+    },
+    {
+      "in": "https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
+      "playlist": "PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"
+    },
+    {
+      "in": "https://youtube.com/playlist?list=OLAK5uy_kxyz12345&si=AbCdEf",
+      "playlist": "OLAK5uy_kxyz12345"
+    },
+    {
+      "in": "https://www.youtube.com/shorts/abcdefghijk",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "https://www.youtube.com/live/abcdefghijk?si=xyz",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "https://www.youtube.com/embed/abcdefghijk?start=10",
+      "video": "abcdefghijk",
+      "start": 10
+    },
+    {
+      "in": "https://music.youtube.com/watch?v=abcdefghijk&feature=share",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "https://www.youtube.com/watch?app=desktop&v=abc-_fghijk&feature=share",
+      "video": "abc-_fghijk"
+    },
+    {
+      "in": "youtube.com/watch?v=abcdefghijk",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "  https://youtu.be/abcdefghijk  ",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "Bak şunu izle: https://youtu.be/abcdefghijk?si=q1w2e3 (çok iyi)",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "HTTPS://WWW.YOUTUBE.COM/watch?v=abcdefghijk",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "abcdefghijk",
+      "video": "abcdefghijk"
+    },
+    {
+      "in": "PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
+      "playlist": "PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"
+    },
+    {
+      "in": "https://example.com/watch?v=abcdefghijk"
+    },
+    {
+      "in": "https://www.youtube.com/watch?v=short"
+    },
+    {
+      "in": "https://www.youtube.com/@somechannel"
+    },
+    {
+      "in": "merhaba"
+    },
+    {
+      "in": ""
+    }
+  ]
+}

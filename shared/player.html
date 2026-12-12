@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+    #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+  </style>
+  <script>/*CW_CONFIG*/</script>
+  <!-- defer: the API must run after the DOM below has been parsed -->
+  <script defer src="https://www.youtube.com/iframe_api"></script>
+</head>
+<body>
+<div id="player"></div>
+<script>
+/*
+ * Continue Watch – YouTube IFrame Player bridge.
+ * Shared by the macOS app (WKWebView) and the Android app (WebView).
+ * The page is loaded with base URL "https://<app id>", which YouTube uses as
+ * the embedding origin / referrer (required since 2025, otherwise error 152/153).
+ *
+ * JS -> native: JSON strings with a "t" (type) field, see PROTOCOL.md.
+ * native -> JS: window.cw.*
+ */
+(function () {
+  'use strict';
+  var cfg = window.CW_CONFIG || {};
+  var player = null;
+  var ready = false;
+  var queue = [];
+  var lastState = -1;
+  var resolveReq = null;
+  var resolveTimer = null;
+
+  function post(msg) {
+    var s = JSON.stringify(msg);
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cw) {
+        window.webkit.messageHandlers.cw.postMessage(s);
+      } else if (window.CWAndroid && window.CWAndroid.post) {
+        window.CWAndroid.post(s);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function currentId() {
+    try {
+      var d = player.getVideoData && player.getVideoData();
+      if (d && d.video_id) return d.video_id;
+    } catch (e) { /* ignore */ }
+    try {
+      var m = /[?&]v=([A-Za-z0-9_-]{11})/.exec(player.getVideoUrl() || '');
+      if (m) return m[1];
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function snapshot(type) {
+    var time = 0, dur = 0, rate = 1;
+    try { time = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
+    try { dur = player.getDuration() || 0; } catch (e) { /* ignore */ }
+    try { rate = player.getPlaybackRate() || 1; } catch (e) { /* ignore */ }
+    return { t: type, s: lastState, id: currentId(), time: time, dur: dur, rate: rate };
+  }
+
+  function sendMeta() {
+    try {
+      var d = player.getVideoData();
+      if (d && d.video_id && d.title) {
+        post({ t: 'meta', id: d.video_id, title: d.title, author: d.author || '' });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function run(fn) {
+    if (!ready) { queue.push(fn); return; }
+    try { fn(); } catch (e) { post({ t: 'log', msg: String(e) }); }
+  }
+
+  function finishResolve(ids, err) {
+    if (resolveReq === null) return;
+    var req = resolveReq;
+    resolveReq = null;
+    if (resolveTimer) { clearInterval(resolveTimer); resolveTimer = null; }
+    post({ t: 'playlist', req: req, ids: ids || [], err: err || null });
+  }
+
+  window.cw = {
+    cue: function (id, start) {
+      run(function () { player.cueVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) }); });
+    },
+    load: function (id, start) {
+      run(function () { player.loadVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) }); });
+    },
+    play: function () { run(function () { player.playVideo(); }); },
+    pause: function () { run(function () { player.pauseVideo(); }); },
+    seek: function (t) { run(function () { player.seekTo(Math.max(0, t), true); }); },
+    stop: function () { run(function () { player.stopVideo(); }); },
+    rate: function (r) { run(function () { player.setPlaybackRate(r); }); },
+    snap: function () { run(function () { post(snapshot('tick')); }); },
+    resolvePlaylist: function (list, req) {
+      run(function () {
+        finishResolve([], 'superseded');
+        resolveReq = req;
+        var started = Date.now();
+        player.cuePlaylist({ listType: 'playlist', list: list, index: 0 });
+        resolveTimer = setInterval(function () {
+          var ids = null;
+          try { ids = player.getPlaylist(); } catch (e) { /* ignore */ }
+          if (ids && ids.length) {
+            finishResolve(ids.slice(0), null);
+          } else if (Date.now() - started > 15000) {
+            finishResolve([], 'timeout');
+          }
+        }, 300);
+      });
+    }
+  };
+
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player('player', {
+      width: '100%',
+      height: '100%',
+      playerVars: {
+        playsinline: 1,
+        rel: 0,
+        iv_load_policy: 3,
+        enablejsapi: 1,
+        autoplay: 0,
+        controls: 1,
+        fs: cfg.fs ? 1 : 0,
+        origin: window.location.origin
+      },
+      events: {
+        onReady: function () {
+          ready = true;
+          post({ t: 'ready' });
+          var q = queue; queue = [];
+          for (var i = 0; i < q.length; i++) { try { q[i](); } catch (e) { post({ t: 'log', msg: String(e) }); } }
+        },
+        onStateChange: function (e) {
+          lastState = e.data;
+          post(snapshot('state'));
+          if (e.data === 1 || e.data === 5) sendMeta();
+        },
+        onPlaybackRateChange: function () { post(snapshot('tick')); },
+        onError: function (e) {
+          if (resolveReq !== null) { finishResolve([], 'error ' + e.data); return; }
+          post({ t: 'error', code: e.data, id: currentId() });
+        }
+      }
+    });
+  };
+
+  // Position heartbeat while playing.
+  setInterval(function () { if (ready && lastState === 1) post(snapshot('tick')); }, 1000);
+
+  // Report if the IFrame API could not be loaded (offline, blocked, ...).
+  setTimeout(function () { if (!ready) post({ t: 'apiError' }); }, 20000);
+})();
+</script>
+</body>
+</html>

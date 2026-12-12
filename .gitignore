@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+mac/.build/
+mac/.swiftpm/
+mac/dist/
+*.xcodeproj/xcuserdata/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.iml
+
+# misc
+__pycache__/

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# macOS smoke test: launch the built app with an auto-started focus session and
+# take a screenshot of the window.
+#   ci/mac-smoke.sh <path to .app> <out-dir> [youtube-link]
+set -uo pipefail
+APP="$1"
+OUT="$2"
+LINK="${3:-https://www.youtube.com/watch?v=aqz-KE-bpKQ}"
+mkdir -p "$OUT"
+
+CW_AUTOTEST_LINK="$LINK" "$APP/Contents/MacOS/ContinueWatch" > "$OUT/app.log" 2>&1 &
+PID=$!
+sleep 40
+alive=1
+kill -0 "$PID" 2>/dev/null || alive=0
+screencapture -x "$OUT/mac-session.png" || echo "screencapture failed"
+kill "$PID" 2>/dev/null
+sleep 2
+kill -9 "$PID" 2>/dev/null
+echo "---- app log ----"
+tail -n 80 "$OUT/app.log"
+if [ "$alive" = 0 ]; then
+  echo "app exited early"
+  exit 1
+fi
