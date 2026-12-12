@@ -220,4 +220,93 @@ final class CoordinatorTests: XCTestCase {
         scheduler.runCurrent()
         XCTAssertNil(solo.ui.session)
     }
+
+    func testTakeoverWinsAgainstConcurrentHeartbeat() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        settle()
+        play(mac, 5)
+        XCTAssertTrue(phone.ui.remoteOwns)
+
+        // The phone takes over while the Mac's next heartbeat is already on the wire.
+        broker.hold = true
+        phone.c.continueHere()
+        scheduler.runCurrent()
+        XCTAssertTrue(phone.ui.localPlaying)
+        play(mac, 11) // crosses the heartbeat interval: the Mac commits concurrently
+        broker.flush()
+        settle()
+
+        XCTAssertTrue(phone.ui.localPlaying, "phone keeps playing")
+        XCTAssertFalse(mac.ui.localPlaying, "mac yields")
+        XCTAssertTrue(mac.ui.remoteOwns)
+        XCTAssertFalse(phone.ui.remoteOwns)
+        XCTAssertEqual(mac.store.get("state"), phone.store.get("state"), "both converge on one document")
+    }
+
+    func testEndedSessionIsNotRevivedByConcurrentTakeover() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        settle()
+        play(mac, 3)
+
+        broker.hold = true
+        XCTAssertTrue(mac.c.forceEnd("bitir"))
+        scheduler.runCurrent()
+        phone.c.continueHere() // concurrent: the phone has not seen the end yet
+        scheduler.runCurrent()
+        broker.flush()
+        settle()
+
+        XCTAssertNil(mac.ui.session)
+        XCTAssertNil(phone.ui.session, "the end must win on the phone too")
+        XCTAssertFalse(phone.ui.localPlaying)
+        XCTAssertEqual(mac.store.get("state"), phone.store.get("state"), "both converge on one document")
+        XCTAssertEqual(phone.ui.history.count, 1)
+    }
+
+    /// Random plays, pauses and takeovers with messages held "on the wire" must always converge.
+    func testRandomConcurrencyConverges() {
+        for seed in 1...40 {
+            setUp()
+            var rng = SplitMix64(seed: UInt64(seed))
+            let (mac, phone) = pair()
+            startVideo(mac, "https://youtu.be/abcdefghijk")
+            settle()
+            for _ in 0..<60 {
+                switch rng.next() % 6 {
+                case 0, 1:
+                    scheduler.advance(ms: 1000 + Int64(rng.next() % 4000))
+                    mac.player.advance(1)
+                    phone.player.advance(1)
+                    scheduler.runCurrent()
+                case 2: phone.c.togglePlay(); scheduler.runCurrent()
+                case 3: mac.c.togglePlay(); scheduler.runCurrent()
+                case 4: broker.hold = true
+                default: broker.flush(); scheduler.runCurrent()
+                }
+            }
+            broker.flush()
+            settle()
+            XCTAssertEqual(mac.store.get("state"), phone.store.get("state"), "seed \(seed): same document")
+            XCTAssertFalse(mac.ui.localPlaying && phone.ui.localPlaying, "seed \(seed): only one device plays")
+            if let pb = mac.ui.playback, pb.playing {
+                let owner = pb.device == mac.c.deviceId ? mac : phone
+                XCTAssertTrue(owner.ui.localPlaying, "seed \(seed): the owner named in the document plays")
+            }
+        }
+    }
+}
+
+/// Small deterministic generator for reproducible random tests.
+struct SplitMix64 {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
 }

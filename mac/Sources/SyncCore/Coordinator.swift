@@ -396,11 +396,25 @@ public final class Coordinator: ObservableObject {
         let cmp = cur.map { compareDocs(doc, $0) } ?? 1
         if cmp > 0 {
             let merged = mergeDocs(cur, doc)
-            local = merged
-            persistState()
-            onRemoteState(cur, merged)
-        } else if cmp < 0 {
-            scheduleRepublish()
+            adopt(cur, merged, recommit: merged.session != doc.session)
+        } else if cmp < 0, let cur = cur {
+            // An older document can still carry progress we lack (watched items, the end).
+            let merged = mergeDocs(doc, cur)
+            if merged.session != cur.session { adopt(cur, merged, recommit: true) } else { scheduleRepublish() }
+        }
+    }
+
+    /// Makes `doc` the local state. With `recommit` the result differs from what the
+    /// sender published (we contributed to it), so it goes out under a new revision
+    /// to keep every device on the same document.
+    private func adopt(_ prev: StateDoc?, _ doc: StateDoc, recommit: Bool) {
+        local = doc
+        persistState()
+        onRemoteState(prev, doc)
+        if recommit {
+            var pb = doc.playback
+            if let s = doc.session, !s.isActive { pb?.playing = false }
+            commit(doc.session, pb)
         }
     }
 
@@ -452,7 +466,9 @@ public final class Coordinator: ObservableObject {
     }
 
     private func commit(_ session: SessionDoc?, _ playback: PlaybackDoc?, publish: Bool = true) {
-        clock += 1
+        let prevOwner = local?.playback?.device
+        let takeover = playback?.device == deviceId && prevOwner != nil && prevOwner != deviceId
+        clock += takeover ? Timing.takeoverRevJump : 1
         let doc = StateDoc(rev: clock, origin: deviceId, session: session, playback: playback)
         local = doc
         store.put(K.clock, String(clock))

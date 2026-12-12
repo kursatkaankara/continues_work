@@ -60,12 +60,24 @@ final class ManualScheduler: Scheduler {
 final class FakeBroker {
     var retained: [String: Data] = [:]
     var clients: [FakeTransport] = []
+    /// While true, deliveries are queued (messages "on the wire"); `flush()` delivers them.
+    var hold = false
+    private var queued: [(FakeTransport, String, Data)] = []
 
     func publish(_ topic: String, _ payload: Data, retain: Bool) {
         if retain {
             if payload.isEmpty { retained.removeValue(forKey: topic) } else { retained[topic] = payload }
         }
-        for c in clients where c.matches(topic) { c.deliver(topic, payload) }
+        for c in clients where c.matches(topic) {
+            if hold { queued.append((c, topic, payload)) } else { c.deliver(topic, payload) }
+        }
+    }
+
+    func flush() {
+        hold = false
+        let q = queued
+        queued.removeAll()
+        for (c, t, p) in q { c.deliver(t, p) }
     }
 }
 

@@ -85,10 +85,19 @@ Bilinmeyen alanlar yok sayılır (ileri uyumluluk).
 * Sıralama `(rev, origin)` ikilisiyle yapılır; büyük olan kazanır.
 * Her cihaz bir Lamport saati tutar: gelen her belgede `clock = max(clock, rev)`,
   her yerel değişiklikte `clock += 1; rev = clock`.
+* **Devralma sıçraması:** oynatmayı bu cihaza taşıyan değişiklik (önceki
+  `playback.device` başka bir cihaz) `clock += 10` ile yazılır. Böylece eski
+  sahibin o anda yolda olan birkaç belgesini (10 sn'lik nabız, atlama, ...) geçer.
+  Yoksa eşit `rev`'de `origin` sıralaması devralmayı sessizce geri alabilir.
 * Gelen belge yereldekinden **yeniyse** kabul edilir. Oturum kimliği aynıysa
-  `watched` kümeleri birleştirilir ve boş başlık yerine bilinen başlık korunur.
-* Gelen belge **eskiyse** yerel belge kısa bir gecikmeyle yeniden yayınlanır
-  (broker'daki retained kopyayı onarır).
+  `watched` kümeleri birleştirilir, boş başlık yerine bilinen başlık korunur ve
+  durum geri gitmez (`completed`/`ended` tekrar `active` olmaz).
+* Gelen belge **eskiyse** de aynı oturum bilgisi yerel belgeye birleştirilir.
+* Birleştirme sonucu, gönderenin yayınladığı belgeden (veya eski belge
+  durumunda yereldekinden) farklıysa sonuç yeni bir `rev` ile yeniden yayınlanır.
+  Böylece tüm cihazlar tek bir belgede buluşur. Fark yoksa ve gelen belge eskiyse,
+  yerel belge kısa bir gecikmeyle yeniden yayınlanır (broker'daki retained kopyayı
+  onarır).
 * Bağlanınca önce retained mesaj beklenir (~2 sn); hiç gelmezse yerel belge yayınlanır.
 
 ## 7. Odak kilidi

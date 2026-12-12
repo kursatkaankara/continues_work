@@ -350,4 +350,109 @@ class CoordinatorTest {
         assertNull(solo.ui.busy)
         assertTrue(solo.ui.notice!!.text.contains("okunamadı"))
     }
+
+    @Test
+    fun takeoverWinsAgainstConcurrentHeartbeat() = runTest {
+        val broker = FakeBroker()
+        val (mac, phone) = pair(broker)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        settle()
+        play(mac, 5)
+        assertTrue(phone.ui.remoteOwns)
+
+        // The phone takes over while the Mac's next heartbeat is already on the wire.
+        broker.hold = true
+        phone.c.continueHere()
+        runCurrent()
+        assertTrue(phone.ui.localPlaying)
+        play(mac, 11) // crosses the heartbeat interval: the Mac commits concurrently
+        broker.flush()
+        settle()
+
+        assertTrue(phone.ui.localPlaying, "phone keeps playing")
+        assertFalse(mac.ui.localPlaying, "mac yields")
+        assertTrue(mac.ui.remoteOwns)
+        assertFalse(phone.ui.remoteOwns)
+        assertEquals(mac.store.get("state"), phone.store.get("state"), "both converge on one document")
+    }
+
+    @Test
+    fun endedSessionIsNotRevivedByConcurrentTakeover() = runTest {
+        val broker = FakeBroker()
+        val (mac, phone) = pair(broker)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        settle()
+        play(mac, 3)
+
+        broker.hold = true
+        assertTrue(mac.c.forceEnd("bitir"))
+        runCurrent()
+        phone.c.continueHere() // concurrent: the phone has not seen the end yet
+        runCurrent()
+        broker.flush()
+        settle()
+
+        assertNull(mac.ui.session)
+        assertNull(phone.ui.session, "the end must win on the phone too")
+        assertFalse(phone.ui.localPlaying)
+        assertEquals(mac.store.get("state"), phone.store.get("state"), "both converge on one document")
+        assertEquals(1, phone.ui.history.size)
+    }
+
+    @Test
+    fun concurrentProgressIsMerged() = runTest {
+        val broker = FakeBroker()
+        val (mac, phone) = pair(broker)
+        mac.player.duration = 100.0
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        settle()
+        play(mac, 92) // past 90 %: watched
+        settle()
+        assertEquals(listOf(0), phone.ui.session!!.watched)
+
+        // A stale copy without the watched mark arrives later (slow broker); it must not undo it.
+        broker.hold = true
+        phone.c.continueHere()
+        runCurrent()
+        broker.flush()
+        settle()
+        assertEquals(listOf(0), mac.ui.session!!.watched)
+        assertEquals(listOf(0), phone.ui.session!!.watched)
+    }
+
+    /** Random plays, pauses and takeovers with messages held "on the wire" must always converge. */
+    @Test
+    fun randomConcurrencyConverges() = runTest {
+        for (seed in 1..40) {
+            val rnd = java.util.Random(seed.toLong())
+            val broker = FakeBroker()
+            val (mac, phone) = pair(broker)
+            startVideo(mac, "https://youtu.be/abcdefghijk")
+            settle()
+            repeat(60) {
+                when (rnd.nextInt(6)) {
+                    0, 1 -> {
+                        advanceTimeBy(1_000 + rnd.nextInt(4_000).toLong())
+                        mac.player.advance(1.0)
+                        phone.player.advance(1.0)
+                        runCurrent()
+                    }
+                    2 -> { phone.c.togglePlay(); runCurrent() }
+                    3 -> { mac.c.togglePlay(); runCurrent() }
+                    4 -> broker.hold = true
+                    else -> { broker.flush(); runCurrent() }
+                }
+            }
+            broker.flush()
+            settle()
+            val msg = "seed $seed"
+            assertEquals(mac.store.get("state"), phone.store.get("state"), "$msg: same document")
+            assertFalse(mac.ui.localPlaying && phone.ui.localPlaying, "$msg: only one device plays")
+            val pb = mac.ui.playback
+            if (pb != null && pb.playing) {
+                val owner = if (pb.device == mac.c.deviceId) mac else phone
+                assertTrue(owner.ui.localPlaying, "$msg: the owner named in the document plays")
+            }
+        }
+    }
 }

@@ -386,11 +386,29 @@ class Coordinator(
         when {
             cmp > 0 -> {
                 val merged = mergeDocs(cur, doc)
-                local = merged
-                persistState()
-                onRemoteState(cur, merged)
+                adopt(cur, merged, recommit = merged.session != doc.session)
             }
-            cmp < 0 -> scheduleRepublish()
+            cmp < 0 -> {
+                // An older document can still carry progress we lack (watched items, the end).
+                val merged = mergeDocs(doc, cur!!)
+                if (merged.session != cur.session) adopt(cur, merged, recommit = true) else scheduleRepublish()
+            }
+        }
+    }
+
+    /**
+     * Makes [doc] the local state. With [recommit] the result differs from what the
+     * sender published (we contributed to it), so it goes out under a new revision
+     * to keep every device on the same document.
+     */
+    private fun adopt(prev: StateDoc?, doc: StateDoc, recommit: Boolean) {
+        local = doc
+        persistState()
+        onRemoteState(prev, doc)
+        if (recommit) {
+            val s = doc.session
+            val pb = if (s != null && !s.isActive) doc.playback?.copy(playing = false) else doc.playback
+            commit(s, pb)
         }
     }
 
@@ -444,7 +462,9 @@ class Coordinator(
     }
 
     private fun commit(session: SessionDoc?, playback: PlaybackDoc?, publish: Boolean = true) {
-        clock += 1
+        val prevOwner = local?.playback?.device
+        val takeover = playback != null && playback.device == deviceId && prevOwner != null && prevOwner != deviceId
+        clock += if (takeover) Timing.TAKEOVER_REV_JUMP else 1
         val doc = StateDoc(rev = clock, origin = deviceId, session = session, playback = playback)
         local = doc
         store.put(K_CLOCK, clock.toString())

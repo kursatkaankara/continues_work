@@ -163,6 +163,9 @@ public enum Timing {
     public static let republishDebounce: Double = 1.5
     public static let seekThreshold: Double = 2.5
     public static let correctionThreshold: Double = 3.0
+    /// Revision step of a commit that moves playback to this device. It outranks the
+    /// few commits (heartbeat, seek, ...) the previous owner may still have on the wire.
+    public static let takeoverRevJump: Int64 = 10
 }
 
 public enum ProtocolJSON {

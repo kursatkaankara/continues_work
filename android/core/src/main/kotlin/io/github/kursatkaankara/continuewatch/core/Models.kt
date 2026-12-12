@@ -93,6 +93,11 @@ object Timing {
     const val SEEK_THRESHOLD_S = 2.5
     /** Local start vs. remote position difference that triggers a correction. */
     const val CORRECTION_THRESHOLD_S = 3.0
+    /**
+     * Revision step of a commit that moves playback to this device. It outranks the
+     * few commits (heartbeat, seek, ...) the previous owner may still have on the wire.
+     */
+    const val TAKEOVER_REV_JUMP = 10L
 }
 
 /** Ordering of state documents: (rev, origin). */

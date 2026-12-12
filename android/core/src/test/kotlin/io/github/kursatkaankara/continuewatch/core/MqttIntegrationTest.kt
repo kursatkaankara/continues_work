@@ -32,7 +32,7 @@ class MqttIntegrationTest {
         val up = CountDownLatch(1)
         val messages = LinkedBlockingQueue<Pair<String, ByteArray>>()
         override fun onLinkUp(linkId: Int) = up.countDown()
-        override fun onLinkDown(linkId: Int) = Unit
+        override fun onLinkDown(linkId: Int) = println("link $linkId down")
         override fun onMessage(linkId: Int, topic: String, payload: ByteArray) {
             messages += topic to payload
         }

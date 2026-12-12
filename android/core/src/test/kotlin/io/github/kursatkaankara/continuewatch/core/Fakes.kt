@@ -21,11 +21,25 @@ class FakeBroker {
     val retained = LinkedHashMap<String, ByteArray>()
     val clients = ArrayList<FakeTransport>()
 
+    /** While true, deliveries are queued (messages "on the wire"); [flush] delivers them. */
+    var hold = false
+    private val queued = ArrayList<Triple<FakeTransport, String, ByteArray>>()
+
     fun publish(topic: String, payload: ByteArray, retain: Boolean) {
         if (retain) {
             if (payload.isEmpty()) retained.remove(topic) else retained[topic] = payload
         }
-        for (c in clients.toList()) if (c.matches(topic)) c.deliver(topic, payload)
+        for (c in clients.toList()) {
+            if (!c.matches(topic)) continue
+            if (hold) queued += Triple(c, topic, payload) else c.deliver(topic, payload)
+        }
+    }
+
+    fun flush() {
+        hold = false
+        val q = queued.toList()
+        queued.clear()
+        for ((c, t, p) in q) c.deliver(t, p)
     }
 }
 
