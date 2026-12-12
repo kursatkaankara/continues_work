@@ -33,6 +33,9 @@ tasks.test {
     val brokerUrls = System.getenv("CW_MQTT_TEST_URLS") ?: ""
     inputs.property("mqttTestUrls", brokerUrls)
     environment("CW_MQTT_TEST_URLS", brokerUrls)
+    val retainedBestEffort = System.getenv("CW_MQTT_RETAINED_BEST_EFFORT") ?: ""
+    inputs.property("mqttRetainedBestEffort", retainedBestEffort)
+    environment("CW_MQTT_RETAINED_BEST_EFFORT", retainedBestEffort)
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = TestExceptionFormat.FULL

@@ -86,6 +86,7 @@ jobs:
         continue-on-error: true
         env:
           CW_MQTT_TEST_URLS: ${{ env.DEFAULT_BROKERS }}
+          CW_MQTT_RETAINED_BEST_EFFORT: '1'
         run: ./gradlew --no-daemon :core:test --tests '*MqttIntegrationTest*'
 
   macos:
@@ -141,7 +142,7 @@ jobs:
 
       - name: Public broker check (informational)
         continue-on-error: true
-        run: CW_MQTT_TEST_URLS="$DEFAULT_BROKERS" swift test --filter IntegrationTests
+        run: CW_MQTT_TEST_URLS="$DEFAULT_BROKERS" CW_MQTT_RETAINED_BEST_EFFORT=1 swift test --filter IntegrationTests
 
   android-smoke:
     name: Android emulator smoke test

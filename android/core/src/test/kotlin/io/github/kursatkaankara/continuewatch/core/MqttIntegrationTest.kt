@@ -24,6 +24,8 @@ import kotlin.test.fail
  */
 class MqttIntegrationTest {
     private val urls = System.getenv("CW_MQTT_TEST_URLS")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    /** Public brokers: a missing retained delivery is reported, not failed. */
+    private val retainedBestEffort = System.getenv("CW_MQTT_RETAINED_BEST_EFFORT") == "1"
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).build()
 
     private fun rnd(): String = ByteArray(6).also { SecureRandom().nextBytes(it) }.toHex()
@@ -37,13 +39,15 @@ class MqttIntegrationTest {
             messages += topic to payload
         }
 
-        fun next(topic: String): ByteArray {
+        fun next(topic: String): ByteArray = nextOrNull(topic) ?: fail("no message on $topic")
+
+        fun nextOrNull(topic: String): ByteArray? {
             val deadline = System.currentTimeMillis() + 15_000
             while (System.currentTimeMillis() < deadline) {
                 val m = messages.poll(500, TimeUnit.MILLISECONDS) ?: continue
                 if (m.first == topic) return m.second
             }
-            fail("no message on $topic")
+            return null
         }
     }
 
@@ -67,7 +71,13 @@ class MqttIntegrationTest {
             val b = MqttTransport(listOf(url), http)
             b.start("$base/#", { MqttCodec.Will("$base/willb", "gone".toByteArray()) }, rb)
             assertTrue(rb.up.await(25, TimeUnit.SECONDS))
-            assertEquals("hello", String(rb.next("$base/state")), "retained delivered to a late subscriber")
+            val retained = rb.nextOrNull("$base/state")
+            if (retained == null && retainedBestEffort) {
+                // Some public brokers drop retained deliveries; the app re-publishes live instead.
+                println("WARN: $url did not deliver the retained message to a late subscriber")
+            } else {
+                assertEquals("hello", retained?.let { String(it) }, "retained delivered to a late subscriber")
+            }
 
             val big = ByteArray(8_000) { (it % 251).toByte() }
             a.publish("$base/big", big, retain = false)

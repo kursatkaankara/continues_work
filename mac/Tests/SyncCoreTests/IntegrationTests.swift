@@ -9,6 +9,11 @@ final class IntegrationTests: XCTestCase {
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// Public brokers: a missing retained delivery is reported, not failed.
+    private var retainedBestEffort: Bool {
+        ProcessInfo.processInfo.environment["CW_MQTT_RETAINED_BEST_EFFORT"] == "1"
+    }
+
     final class Recorder: TransportListener {
         let up = XCTestExpectation(description: "link up")
         private let lock = NSLock()
@@ -53,7 +58,13 @@ final class IntegrationTests: XCTestCase {
             let b = MqttTransport(urls: [url])
             b.start(subscribeFilter: "\(base)/#", will: { MqttCodec.Will(topic: "\(base)/willb", payload: Data("gone".utf8)) }, listener: rb)
             XCTAssertEqual(XCTWaiter.wait(for: [rb.up], timeout: 25), .completed)
-            XCTAssertEqual(rb.next("\(base)/state").map { String(decoding: $0, as: UTF8.self) }, "hello", "retained for late subscriber")
+            let retained = rb.next("\(base)/state").map { String(decoding: $0, as: UTF8.self) }
+            if retained == nil && retainedBestEffort {
+                // Some public brokers drop retained deliveries; the app re-publishes live instead.
+                print("WARN: \(url) did not deliver the retained message to a late subscriber")
+            } else {
+                XCTAssertEqual(retained, "hello", "retained for late subscriber")
+            }
 
             let big = Data((0..<8000).map { UInt8($0 % 251) })
             a.publish(topic: "\(base)/big", payload: big, retain: false, linkId: nil)
