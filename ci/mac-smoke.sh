@@ -5,7 +5,8 @@
 set -uo pipefail
 APP="$1"
 OUT="$2"
-LINK="${3:-https://www.youtube.com/watch?v=aqz-KE-bpKQ}"
+# M7lc1UVf-VE: the sample video of the IFrame API documentation (always embeddable).
+LINK="${3:-https://www.youtube.com/watch?v=M7lc1UVf-VE}"
 mkdir -p "$OUT"
 
 CW_AUTOTEST_LINK="$LINK" "$APP/Contents/MacOS/ContinueWatch" > "$OUT/app.log" 2>&1 &

@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -32,6 +33,9 @@ class WebPlayer(context: Context, private val origin: String) : PlayerPort {
     val webView: WebView = WebView(context)
     var coordinator: Coordinator? = null
 
+    /** Called when the WebView renderer died; the WebView must then be replaced. */
+    var onRendererGone: (() -> Unit)? = null
+
     private val main = Handler(Looper.getMainLooper())
     private var pageReady = false
     private val pending = ArrayList<String>()
@@ -51,8 +55,19 @@ class WebPlayer(context: Context, private val origin: String) : PlayerPort {
         webView.addJavascriptInterface(Bridge(), "CWAndroid")
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !isAllowed(request.url, request.isForMainFrame)
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val allowed = isAllowed(request.url, request.isForMainFrame)
+                if (!allowed) Log.d("ContinueWatch", "blocked navigation: ${request.url}")
+                return !allowed
+            }
+
+            // Without this the whole app is killed when the renderer crashes or is reclaimed.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w("ContinueWatch", "WebView renderer gone (crash=${detail.didCrash()})")
+                pageReady = false
+                onRendererGone?.invoke()
+                return true
+            }
         }
         val html = context.assets.open("player.html").bufferedReader().use { it.readText() }
             .replace("/*CW_CONFIG*/", "window.CW_CONFIG={fs:0,platform:'android'};")

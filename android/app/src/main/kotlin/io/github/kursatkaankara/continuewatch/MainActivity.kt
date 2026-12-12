@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
             defaultDeviceName = defaultDeviceName(),
         )
         webPlayer.coordinator = coordinator
+        webPlayer.onRendererGone = { if (!isFinishing && !isDestroyed) recreate() }
         coordinator.start()
         handleShare(intent)
 
@@ -93,12 +95,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        Log.d("ContinueWatch", "activity stopped")
         coordinator.onBackground()
         webPlayer.webView.onPause()
         super.onStop()
     }
 
     override fun onDestroy() {
+        Log.d("ContinueWatch", "activity destroyed (finishing=$isFinishing)")
         webPlayer.destroy()
         super.onDestroy()
     }

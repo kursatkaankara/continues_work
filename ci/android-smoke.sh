@@ -5,11 +5,13 @@
 set -uo pipefail
 APK="$1"
 OUT="$2"
-LINK="${3:-https://www.youtube.com/watch?v=aqz-KE-bpKQ}"
+# M7lc1UVf-VE: the sample video of the IFrame API documentation (always embeddable).
+LINK="${3:-https://www.youtube.com/watch?v=M7lc1UVf-VE}"
 PKG=io.github.kursatkaankara.continuewatch
 mkdir -p "$OUT"
 
 shot() {
+  echo "== $1: top activity: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -s ' ')"
   adb exec-out screencap -p > "$OUT/$1.png"
   bash "$(dirname "$0")/emit-image.sh" "$OUT/$1.png" "android-$1"
 }
@@ -35,9 +37,13 @@ if hits:
 }
 
 adb install -r "$APK" || exit 1
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 1800000
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity"
 sleep 15
+PID=$(adb shell pidof "$PKG" | tr -d '\r')
+echo "app pid: $PID"
 shot 1-launch
 
 adb shell am start -W -a android.intent.action.SEND -t text/plain \
@@ -57,8 +63,10 @@ adb shell settings put system user_rotation 0
 sleep 4
 
 adb logcat -d > "$OUT/logcat.txt"
+echo "app pid now: $(adb shell pidof "$PKG" | tr -d '\r')"
 echo "---- app log ----"
-grep -E "ContinueWatch|chromium|AndroidRuntime" "$OUT/logcat.txt" | tail -n 80
+grep -E "ContinueWatch|continuewatch|AndroidRuntime|Fatal signal|has died|lowmemorykiller|ANR in|DEBUG   :|libc    :|cr_|chromium|ActivityTaskManager|ActivityManager: (Kill|Process)| ${PID:-NOPID} " "$OUT/logcat.txt" \
+  | grep -v -E "ContinueWatch: js: \{\"t\":\"tick\"" | tail -n 150
 if grep -A2 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "Process: $PKG"; then
   echo "app crashed"
   exit 1
