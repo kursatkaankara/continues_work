@@ -74,10 +74,10 @@ Oturum sürerken:
 
 - **Oynatıcı.** İki uygulama da aynı `shared/player.html` köprüsünü kullanarak resmi YouTube IFrame Player API'yi gömer.
 - **Senkronizasyon.** İki genel MQTT sunucusu (EMQX ve HiveMQ) üzerinden yapılır. Varsayılan olarak ikisi aynı anda kullanılır, biri çökerse diğeri devam eder.
-  - Son durum "retained" mesaj olarak saklanır. Böylece sonradan açılan cihaz kaldığı yeri hemen öğrenir.
+  - Son durum "retained" mesaj olarak saklanır. Ayrıca bir cihaz çevrimiçi olduğunda diğeri durumu ona yeniden gönderir. Böylece sonradan açılan cihaz, sunucu saklı mesajı iletmese bile kaldığı yeri hemen öğrenir.
   - Sunucular yalnızca şifreli baytları görür. Konu adı, koddan türetilmiş anlamsız bir değerdir.
   - Sunucu listesi Ayarlar'dan değiştirilebilir. Kendi mosquitto sunucunu da kullanabilirsin.
-- **Çakışma çözümü.** Lamport saatli tek bir durum belgesi kullanılır. İzlenen videolar birleştirilir. Biten oturum yeniden açılmaz.
+- **Çakışma çözümü.** Lamport saatli tek bir durum belgesi kullanılır. İzlenen videolar birleştirilir. Biten oturum yeniden açılmaz. "Burada devam et" ile oynatmayı devralan cihaz, karşı cihazın aynı anda gönderdiği ilerleme bilgisine karşı kazanır.
 
 Ayrıntılı protokol: [`protocol/PROTOCOL.md`](protocol/PROTOCOL.md).
 
