@@ -118,7 +118,25 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
         let isMain = navigationAction.targetFrame?.isMainFrame ?? true
-        decisionHandler(isAllowed(url, mainFrame: isMain) ? .allow : .cancel)
+        let allowed = isAllowed(url, mainFrame: isMain)
+        if WebPlayer.verbose {
+            let verdict: String = allowed ? "allow" : "BLOCK"
+            let frame: String = isMain ? "main" : "sub"
+            NSLog("ContinueWatch nav %@ %@: %@", verdict, frame, url.absoluteString)
+        }
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if WebPlayer.verbose { NSLog("ContinueWatch page loaded") }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        NSLog("ContinueWatch page failed: %@", error.localizedDescription)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        NSLog("ContinueWatch page failed (provisional): %@", error.localizedDescription)
     }
 
     private func isAllowed(_ url: URL, mainFrame: Bool) -> Bool {
@@ -141,6 +159,7 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        NSLog("ContinueWatch web content process terminated, reloading")
         reload()
     }
 }

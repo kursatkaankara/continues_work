@@ -14,6 +14,7 @@ sleep 40
 alive=1
 kill -0 "$PID" 2>/dev/null || alive=0
 screencapture -x "$OUT/mac-session.png" || echo "screencapture failed"
+bash "$(dirname "$0")/emit-image.sh" "$OUT/mac-session.png" mac-session
 kill "$PID" 2>/dev/null
 sleep 2
 kill -9 "$PID" 2>/dev/null

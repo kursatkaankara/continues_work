@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     },
-                    onImmersive = { immersive -> setImmersive(immersive) },
+                    onImmersive = { immersive -> applyImmersiveMode(immersive) },
                 )
             }
         }
@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
-    private fun setImmersive(immersive: Boolean) {
+    private fun applyImmersiveMode(immersive: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (immersive) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

@@ -9,8 +9,6 @@
     #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
   </style>
   <script>/*CW_CONFIG*/</script>
-  <!-- defer: the API must run after the DOM below has been parsed -->
-  <script defer src="https://www.youtube.com/iframe_api"></script>
 </head>
 <body>
 <div id="player"></div>
@@ -119,7 +117,12 @@
     }
   };
 
+  window.addEventListener('error', function (e) {
+    post({ t: 'log', msg: 'js error: ' + (e && e.message) + ' @' + (e && e.filename) + ':' + (e && e.lineno) });
+  });
+
   window.onYouTubeIframeAPIReady = function () {
+    post({ t: 'log', msg: 'iframe api ready' });
     player = new YT.Player('player', {
       width: '100%',
       height: '100%',
@@ -158,7 +161,24 @@
   setInterval(function () { if (ready && lastState === 1) post(snapshot('tick')); }, 1000);
 
   // Report if the IFrame API could not be loaded (offline, blocked, ...).
-  setTimeout(function () { if (!ready) post({ t: 'apiError' }); }, 20000);
+  setTimeout(function () {
+    if (ready) return;
+    var info = [];
+    try {
+      var f = document.querySelector('iframe');
+      info.push('iframe=' + (f ? f.src : 'none'));
+      var res = (performance.getEntriesByType('resource') || []).map(function (r) { return r.name.split('?')[0]; });
+      info.push('resources=' + res.slice(0, 12).join(' '));
+    } catch (e) { info.push(String(e)); }
+    post({ t: 'log', msg: 'not ready after 20s: ' + info.join(' | ') });
+    post({ t: 'apiError' });
+  }, 20000);
+
+  // Load the IFrame API (official snippet: inserted after the bridge is set up).
+  var tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  tag.onerror = function () { post({ t: 'log', msg: 'iframe_api script failed to load' }); };
+  document.head.appendChild(tag);
 })();
 </script>
 </body>

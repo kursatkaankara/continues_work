@@ -9,7 +9,10 @@ LINK="${3:-https://www.youtube.com/watch?v=aqz-KE-bpKQ}"
 PKG=io.github.kursatkaankara.continuewatch
 mkdir -p "$OUT"
 
-shot() { adb exec-out screencap -p > "$OUT/$1.png"; echo "screenshot $1"; }
+shot() {
+  adb exec-out screencap -p > "$OUT/$1.png"
+  bash "$(dirname "$0")/emit-image.sh" "$OUT/$1.png" "android-$1"
+}
 
 tap_text() {
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null
