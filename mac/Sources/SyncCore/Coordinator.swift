@@ -746,7 +746,7 @@ public final class Coordinator: ObservableObject {
         case 2: message = "Geçersiz video."
         case 5: message = "Oynatıcı bu videoyu oynatamadı (HTML5 hatası)."
         case 100: message = "Video bulunamadı, silinmiş ya da gizli."
-        case 101, 150: message = "Video sahibi bu videonun başka uygulamalarda oynatılmasına izin vermiyor."
+        case 101, 150: message = "Bu video uygulama içinde oynatılamıyor: sahibi gömülü oynatmayı kapatmış ya da YouTube oturum açma doğrulaması istiyor. YouTube'da açabilir veya atlayabilirsin."
         case 152, 153: message = "YouTube oynatıcı yapılandırma hatası (\(code))."
         default: message = "Oynatma hatası (\(code))."
         }

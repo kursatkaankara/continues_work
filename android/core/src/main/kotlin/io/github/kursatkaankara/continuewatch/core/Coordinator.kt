@@ -757,7 +757,7 @@ class Coordinator(
             2 -> "Geçersiz video."
             5 -> "Oynatıcı bu videoyu oynatamadı (HTML5 hatası)."
             100 -> "Video bulunamadı, silinmiş ya da gizli."
-            101, 150 -> "Video sahibi bu videonun başka uygulamalarda oynatılmasına izin vermiyor."
+            101, 150 -> "Bu video uygulama içinde oynatılamıyor: sahibi gömülü oynatmayı kapatmış ya da YouTube oturum açma doğrulaması istiyor. YouTube'da açabilir veya atlayabilirsin."
             152, 153 -> "YouTube oynatıcı yapılandırma hatası ($code)."
             else -> "Oynatma hatası ($code)."
         }
