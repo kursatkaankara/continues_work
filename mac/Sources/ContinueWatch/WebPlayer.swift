@@ -147,7 +147,9 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
         if scheme == "about" { return true }
         let host = url.host ?? ""
         if host == "youtube.com" || host.hasSuffix(".youtube.com") || host.hasSuffix("youtube-nocookie.com") {
-            return url.path.hasPrefix("/embed/")
+            // URL.path drops a trailing slash ("/embed/?..." -> "/embed"), URLComponents keeps it.
+            let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? url.path
+            return path == "/embed" || path.hasPrefix("/embed/")
         }
         return true
     }

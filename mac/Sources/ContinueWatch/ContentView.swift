@@ -266,8 +266,7 @@ private struct SessionPanel: View {
                     .onAppear { proxy.scrollTo(state.currentIndex, anchor: .center) }
                     .onChange(of: state.currentIndex) { i in withAnimation { proxy.scrollTo(i, anchor: .center) } }
                 }
-            } else if let id = state.currentVideoId {
-                Text(state.titleOf(id)).font(.callout).foregroundStyle(.secondary)
+            } else {
                 Spacer()
             }
 

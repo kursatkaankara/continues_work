@@ -66,7 +66,8 @@ class WebPlayer(context: Context, private val origin: String) : PlayerPort {
         if (scheme != "https" && scheme != "http") return false
         val host = uri.host ?: return false
         if (host == "youtube.com" || host.endsWith(".youtube.com") || host.endsWith("youtube-nocookie.com")) {
-            return uri.path?.startsWith("/embed/") == true
+            val path = uri.path ?: return false
+            return path == "/embed" || path.startsWith("/embed/")
         }
         return true
     }
