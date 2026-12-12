@@ -64,8 +64,11 @@ final class FakeBroker {
     var hold = false
     private var queued: [(FakeTransport, String, Data)] = []
 
+    /// False simulates a broker that does not deliver retained messages.
+    var keepsRetained = true
+
     func publish(_ topic: String, _ payload: Data, retain: Bool) {
-        if retain {
+        if retain && keepsRetained {
             if payload.isEmpty { retained.removeValue(forKey: topic) } else { retained[topic] = payload }
         }
         for c in clients where c.matches(topic) {

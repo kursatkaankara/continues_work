@@ -301,6 +301,27 @@ final class CoordinatorTests: XCTestCase {
             }
         }
     }
+
+    func testNewDeviceGetsStateWithoutRetainedMessages() {
+        broker.keepsRetained = false
+        let mac = Device(scheduler, broker, "MacBook", "mac")
+        let code = mac.c.createPairing()
+        mac.c.start()
+        mac.c.onPlayerReady()
+        settle()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+
+        // A freshly installed phone has no state of its own to publish.
+        let phone = Device(scheduler, broker, "Pixel", "android")
+        XCTAssertTrue(phone.c.joinPairing(code))
+        phone.c.start()
+        phone.c.onPlayerReady()
+        settle()
+        XCTAssertEqual(phone.ui.session?.id, mac.ui.session?.id)
+        XCTAssertNotNil(phone.ui.session)
+        XCTAssertTrue(phone.ui.remoteOwns)
+    }
 }
 
 /// Small deterministic generator for reproducible random tests.

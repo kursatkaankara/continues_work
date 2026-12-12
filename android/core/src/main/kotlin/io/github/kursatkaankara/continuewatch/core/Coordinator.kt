@@ -349,6 +349,9 @@ class Coordinator(
                 val prev = peers[p.device]
                 if (prev == null || p.at >= prev.at) {
                     peers[p.device] = p
+                    // A peer (re)connected: send it our state live, retained delivery is not
+                    // reliable on every public broker.
+                    if (p.online && (prev == null || p.at > prev.at) && local != null) scheduleRepublish()
                     emit()
                 }
             }

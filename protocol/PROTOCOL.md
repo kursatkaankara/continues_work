@@ -99,6 +99,9 @@ Bilinmeyen alanlar yok sayılır (ileri uyumluluk).
   yerel belge kısa bir gecikmeyle yeniden yayınlanır (broker'daki retained kopyayı
   onarır).
 * Bağlanınca önce retained mesaj beklenir (~2 sn); hiç gelmezse yerel belge yayınlanır.
+* Bir eşten yeni bir `online` varlık mesajı gelince yerel belge (aynı gecikmeyle)
+  yeniden yayınlanır. Bazı genel broker'larda retained teslimatı güvenilmez
+  olduğundan yeni bağlanan cihaz durumu böylece canlı yayından da alır.
 
 ## 7. Odak kilidi
 

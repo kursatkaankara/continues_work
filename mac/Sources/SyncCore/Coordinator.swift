@@ -358,8 +358,12 @@ public final class Coordinator: ObservableObject {
             if let doc = ProtocolJSON.decode(StateDoc.self, plain) { applyIncoming(doc) }
         } else if sub.hasPrefix("presence/") {
             guard let p = ProtocolJSON.decode(PresenceDoc.self, plain), p.device != deviceId else { return }
-            if let prev = peers[p.device], p.at < prev.at { return }
+            let prev = peers[p.device]
+            if let prev = prev, p.at < prev.at { return }
             peers[p.device] = p
+            // A peer (re)connected: send it our state live, retained delivery is not
+            // reliable on every public broker.
+            if p.online, prev == nil || p.at > prev!.at, local != nil { scheduleRepublish() }
             emit()
         }
     }

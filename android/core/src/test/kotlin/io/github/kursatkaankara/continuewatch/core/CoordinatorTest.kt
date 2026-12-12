@@ -455,4 +455,25 @@ class CoordinatorTest {
             }
         }
     }
+
+    @Test
+    fun newDeviceGetsStateWithoutRetainedMessages() = runTest {
+        val broker = FakeBroker().apply { keepsRetained = false }
+        val mac = Device(this, broker, "MacBook", "mac")
+        val code = mac.c.createPairing()
+        mac.c.start()
+        mac.c.onPlayerReady()
+        settle()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+
+        // A freshly installed phone has no state of its own to publish.
+        val phone = Device(this, broker, "Pixel", "android")
+        assertTrue(phone.c.joinPairing(code))
+        phone.c.start()
+        phone.c.onPlayerReady()
+        settle()
+        assertEquals(mac.ui.session!!.id, phone.ui.session?.id)
+        assertTrue(phone.ui.remoteOwns)
+    }
 }

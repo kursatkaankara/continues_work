@@ -25,8 +25,11 @@ class FakeBroker {
     var hold = false
     private val queued = ArrayList<Triple<FakeTransport, String, ByteArray>>()
 
+    /** False simulates a broker that does not deliver retained messages. */
+    var keepsRetained = true
+
     fun publish(topic: String, payload: ByteArray, retain: Boolean) {
-        if (retain) {
+        if (retain && keepsRetained) {
             if (payload.isEmpty()) retained.remove(topic) else retained[topic] = payload
         }
         for (c in clients.toList()) {
