@@ -323,7 +323,7 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertTrue(phone.ui.remoteOwns)
     }
 
-    func testDefaultRateStartsSessionsAndTravelsWithHandoff() {
+    func testDefaultRateIsUsedWheneverPlaybackStartsHere() {
         let (mac, phone) = pair()
         mac.c.setDefaultRate(1.5)
         XCTAssertEqual(mac.ui.defaultRate, 1.5)
@@ -332,14 +332,26 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(mac.player.playbackRate, 1.5)
         XCTAssertEqual(mac.ui.playback?.rate, 1.5)
         XCTAssertEqual(phone.ui.playback?.rate, 1.5)
+        XCTAssertEqual(mac.ui.playback?.manualRate, false)
 
-        // The speed is part of the shared state: the phone continues at 1.5x whatever its own default.
+        // Each device starts at its own default speed.
         XCTAssertEqual(phone.ui.defaultRate, 1)
         phone.c.continueHere()
-        scheduler.runCurrent()
-        XCTAssertEqual(phone.player.playbackRate, 1.5)
-        XCTAssertEqual(phone.ui.playback?.rate, 1.5)
+        play(phone, 2)
+        XCTAssertEqual(phone.player.playbackRate, 1)
+        XCTAssertEqual(mac.ui.playback?.rate, 1)
         XCTAssertEqual(mac.ui.playback?.device, phone.c.deviceId)
+
+        // Changing the default while playing applies right away.
+        phone.c.setDefaultRate(1.25)
+        scheduler.runCurrent()
+        XCTAssertEqual(phone.player.playbackRate, 1.25)
+        XCTAssertEqual(mac.ui.playback?.rate, 1.25)
+
+        mac.c.continueHere()
+        play(mac, 2)
+        XCTAssertEqual(mac.player.playbackRate, 1.5)
+        XCTAssertEqual(phone.ui.playback?.rate, 1.5)
 
         // Stored per device; unsupported values snap to the closest YouTube speed.
         XCTAssertEqual(Device(scheduler, FakeBroker(), "MacBook", "mac", store: mac.store).ui.defaultRate, 1.5)
@@ -350,10 +362,70 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(PlaybackRates.label(2), "2x")
     }
 
-    func testPlaylistItemsKeepTheSessionRate() {
+    func testDefaultRateAppliesToASessionStartedBefore() {
+        let (mac, _) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+        mac.player.pause()
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.ui.playback?.rate, 1)
+
+        // The default is set afterwards: the waiting video picks it up...
+        mac.c.setDefaultRate(1.75)
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.player.playbackRate, 1.75)
+
+        // ...and so does the app opened again later.
+        mac.c.onBackground()
+        scheduler.runCurrent()
+        let again = Device(scheduler, broker, "MacBook", "mac", store: mac.store)
+        again.c.start()
+        again.c.onPlayerReady()
+        settle()
+        XCTAssertTrue(again.player.log.contains { $0.hasPrefix("cue abcdefghijk") })
+        XCTAssertEqual(again.player.playbackRate, 1.75)
+        again.player.play()
+        play(again, 2)
+        XCTAssertEqual(again.player.playbackRate, 1.75)
+        XCTAssertEqual(again.ui.playback?.rate, 1.75)
+        XCTAssertEqual(again.ui.playback?.manualRate, false)
+    }
+
+    func testSpeedPickedInThePlayerTravelsWithTheSession() {
+        let (mac, phone) = pair()
+        mac.c.setDefaultRate(1.5)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 3)
+
+        // Picked in YouTube's own menu.
+        mac.player.playbackRate = 2
+        play(mac, 2)
+        XCTAssertEqual(mac.ui.playback?.rate, 2)
+        XCTAssertEqual(mac.ui.playback?.manualRate, true)
+        XCTAssertEqual(phone.ui.playback?.manualRate, true)
+
+        // It wins over the other device's default and over default changes.
+        phone.c.continueHere()
+        play(phone, 2)
+        XCTAssertEqual(phone.player.playbackRate, 2)
+        phone.c.setDefaultRate(1.25)
+        scheduler.runCurrent()
+        XCTAssertEqual(phone.player.playbackRate, 2)
+
+        // A new session starts at the default again.
+        XCTAssertTrue(phone.c.forceEnd("bitir"))
+        scheduler.runCurrent()
+        startVideo(phone, "https://youtu.be/ABCDEFGHIJK")
+        play(phone, 2)
+        XCTAssertEqual(phone.player.playbackRate, 1.25)
+        XCTAssertEqual(mac.ui.playback?.rate, 1.25)
+        XCTAssertEqual(mac.ui.playback?.manualRate, false)
+    }
+
+    func testPlaylistItemsStartAtTheDefaultOrPickedRate() {
         let (mac, _) = pair()
         mac.c.setDefaultRate(1.25)
-        mac.player.playlists = ["PLtestlist123": ["aaaaaaaaaaa", "bbbbbbbbbbb"]]
+        mac.player.playlists = ["PLtestlist123": ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]]
         mac.c.submitLink("https://www.youtube.com/playlist?list=PLtestlist123")
         scheduler.runCurrent()
         mac.c.confirmStart()
@@ -365,6 +437,14 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(mac.ui.currentIndex, 1)
         XCTAssertEqual(mac.player.playbackRate, 1.25)
         XCTAssertEqual(mac.ui.playback?.rate, 1.25)
+
+        mac.player.playbackRate = 1.75 // picked in the player
+        play(mac, 2)
+        mac.player.end()
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.ui.currentIndex, 2)
+        XCTAssertEqual(mac.player.playbackRate, 1.75)
+        XCTAssertEqual(mac.ui.playback?.rate, 1.75)
     }
 
     func testFramesReachTheOtherDevice() {

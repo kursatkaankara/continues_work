@@ -70,6 +70,7 @@ Abonelik: `cwsync/v1/<topicId>/#`.
   "playback": {
     "index": 1, "position": 123.5, "duration": 600,
     "playing": true, "rate": 1.25,
+    "manualRate": false,     // hız oynatıcı menüsünden mi seçildi (bkz. §8)
     "at": 1765500123000,     // position'ın ölçüldüğü an (gönderenin saati, ms)
     "device": "mac-1234", "deviceName": "MacBook"
   }
@@ -132,9 +133,13 @@ Bilinmeyen alanlar yok sayılır (ileri uyumluluk).
   `now - at > 30 sn` ise yayın bayat kabul edilir (cihaz kapanmış olabilir).
 * Uygulama arka plana geçince/kapanınca yerel oynatma duraklatılır ve son konum yayınlanır.
 * **Hız.** Her cihazın yerel bir *varsayılan hızı* vardır (yalnızca o cihazda saklanır,
-  YouTube hızlarına yuvarlanır: 0,25 … 2). Yeni oturum, başlatan cihazın varsayılan
-  hızıyla başlar. Sonrasında hız `playback.rate` ile belgede taşınır: devralan cihaz ve
-  listedeki sonraki videolar aynı hızla oynar.
+  YouTube hızlarına yuvarlanır: 0,25 … 2). Bir cihaz oynatmayı her başlattığında (yeni
+  oturum, açılışta kaldığı yer, devralma, sonraki video) kendi varsayılan hızını kullanır.
+  Kullanıcı hızı oynatıcının kendi menüsünden değiştirirse `playback.manualRate = true`
+  yazılır; o oturum boyunca her cihaz `playback.rate` ile başlar. Yeni oturumda
+  `manualRate` yeniden `false` olur. Varsayılan hız, çalan videoya da hemen uygulanır
+  (`manualRate` değilse). Elle seçim, oynatıcının bildirdiği hızın uygulamanın en son
+  istediği hızdan farklı olmasıyla anlaşılır.
 * **Kaldığın yerden sürdür (widget).** `requestResume()`: bağlanınca ilk durum belgesi
   beklenir (en çok 5 sn), sonra en güncel konumdan "Burada devam et" uygulanır. Hiç
   belge gelmezse yerel kopya kullanılır; aktif oturum yoksa yalnızca uyarı gösterilir.

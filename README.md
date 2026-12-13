@@ -59,9 +59,9 @@ Sonraki sürümler aynı anahtarla imzalandığı için eskisinin üzerine kurul
 5. **Acil çıkış.** **Oturumu zorla bitir…** seçeneği vardır ve `bitir` yazmanı ister. Bilerek zahmetli tutuldu.
 6. **Varsayılan hız.**
    - Mac: **Ayarlar → Oynatma → Varsayılan hız**. Android: **Ayarlar → Varsayılan oynatma hızı**.
-   - Ayar her cihazda ayrı saklanır ve o cihazda başlattığın yeni oturumlar bu hızla başlar.
-   - Oturum başladıktan sonra hız oturumla birlikte taşınır. Diğer cihazda devam edince ve listedeki sonraki videolarda aynı hız korunur.
-   - Hızı izlerken YouTube oynatıcısının ⚙ menüsünden değiştirebilirsin. 1x dışındaki hız oynatıcının altında gösterilir.
+   - Ayar her cihazda ayrı saklanır. Video o cihazda her başladığında (yeni video, uygulamayı açınca kaldığın yer, **Burada devam et**, widget, listedeki sonraki video) bu hızla oynar. Ayarı değiştirince çalan video da hemen bu hıza geçer.
+   - İzlerken hızı YouTube oynatıcısının ⚙ menüsünden değiştirirsen bu seçim oturum bitene kadar geçerli olur. Diğer cihazda devam edince ve sonraki videolarda da aynı hız kullanılır. Yeni oturum yine varsayılan hızla başlar.
+   - 1x dışındaki hız oynatıcının altında gösterilir.
 7. **Android widget'ı ("Kaldığın yer").**
    - Telefonda **Ayarlar → Ana ekrana ekle**'ye bas. Ya da ana ekranda boş bir yere uzun bas → **Widget'lar → Continue Watch**.
    - Widget kaldığın sahnenin resmini gösterir. Mac'te izlerken Mac 20 sn'de bir sahnenin küçük bir görüntüsünü (şifreli) gönderir. Telefonda izlerken telefon kendi görüntüsünü alır. Sahne görüntüsü yoksa videonun YouTube küçük resmi kullanılır.

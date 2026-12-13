@@ -97,6 +97,8 @@ public final class Coordinator: ObservableObject {
     private var crypto: ChannelCrypto?
     private var brokers: [String]
     private var defaultRate: Double = 1
+    /// Speed last given to the player; a different reported speed was picked in YouTube's menu.
+    private var requestedRate: Double = 1
 
     private let store: KeyValueStore
     private let player: PlayerPort
@@ -266,6 +268,16 @@ public final class Coordinator: ObservableObject {
         guard r != defaultRate else { return }
         defaultRate = r
         store.put(K.defaultRate, String(r))
+        // Takes effect right away here, unless a speed was picked in the player this session.
+        if let s = active(), let pb = local?.playback, !pb.manualRate {
+            if localPlaying && pb.device == deviceId {
+                playerSetRate(r)
+                commit(s, myPlayback(pb.index, lastTime, durationOr(pb), true, r))
+                positionedRev = local?.rev ?? 0
+            } else if !localPlaying && loadedVideo != nil {
+                playerSetRate(r) // the video waiting here starts at it
+            }
+        }
         emit()
     }
 
@@ -544,10 +556,37 @@ public final class Coordinator: ObservableObject {
         index >= 0 && index < s.items.count ? s.items[index] : nil
     }
 
-    private func myPlayback(_ index: Int, _ position: Double, _ duration: Double, _ playing: Bool, _ rate: Double) -> PlaybackDoc {
+    private func myPlayback(_ index: Int, _ position: Double, _ duration: Double, _ playing: Bool, _ rate: Double,
+                            manualRate: Bool? = nil) -> PlaybackDoc {
         PlaybackDoc(index: index, position: position, duration: duration, playing: playing, rate: rate,
-                    at: scheduler.nowMillis, device: deviceId, deviceName: deviceName)
+                    at: scheduler.nowMillis, device: deviceId, deviceName: deviceName,
+                    manualRate: manualRate ?? (local?.playback?.manualRate ?? false))
     }
+
+    /// Speed playback starts at on this device: a speed picked in the player during this
+    /// session (on any device) wins, otherwise this device's default speed.
+    private func startRate() -> Double {
+        if let pb = local?.playback, pb.manualRate, active() != nil { return pb.rate }
+        return defaultRate
+    }
+
+    private func playerLoad(_ videoId: String, start: Double, rate: Double) {
+        requestedRate = rate
+        player.load(videoId, start: start, rate: rate)
+    }
+
+    private func playerCue(_ videoId: String, start: Double, rate: Double) {
+        requestedRate = rate
+        player.cue(videoId, start: start, rate: rate)
+    }
+
+    private func playerSetRate(_ rate: Double) {
+        requestedRate = rate
+        player.setRate(rate)
+    }
+
+    /// The player reports a speed nobody asked for: it was picked in YouTube's own menu.
+    private func pickedInPlayer(_ rate: Double) -> Bool { abs(rate - requestedRate) > 0.01 }
 
     private func durationOr(_ pb: PlaybackDoc) -> Double { lastDuration > 0 ? lastDuration : pb.duration }
 
@@ -637,11 +676,11 @@ public final class Coordinator: ObservableObject {
                                  items: p.items, watched: [], status: SessionStatus.active, createdAt: scheduler.nowMillis)
         playerError = nil
         let videoId = p.items[p.startIndex]
-        player.load(videoId, start: p.startSeconds, rate: defaultRate)
+        playerLoad(videoId, start: p.startSeconds, rate: defaultRate)
         loadedVideo = videoId
         lastTime = p.startSeconds
         lastDuration = 0
-        commit(session, myPlayback(p.startIndex, p.startSeconds, 0, true, defaultRate))
+        commit(session, myPlayback(p.startIndex, p.startSeconds, 0, true, defaultRate, manualRate: false))
         positionedRev = local?.rev ?? 0
         requestTitles(session)
     }
@@ -656,7 +695,7 @@ public final class Coordinator: ObservableObject {
             pos = estimatePosition(pb, now: scheduler.nowMillis)
         }
         playerError = nil
-        player.load(target, start: pos, rate: pb.rate)
+        playerLoad(target, start: pos, rate: startRate())
         loadedVideo = target
         positionedRev = local?.rev ?? 0
         emit()
@@ -752,8 +791,8 @@ public final class Coordinator: ObservableObject {
     private func goTo(_ s: SessionDoc, _ index: Int) {
         playerError = nil
         let videoId = s.items[index]
-        let rate = local?.playback?.rate ?? defaultRate
-        player.load(videoId, start: 0, rate: rate)
+        let rate = startRate()
+        playerLoad(videoId, start: 0, rate: rate)
         loadedVideo = videoId
         lastTime = 0
         lastDuration = 0
@@ -871,6 +910,7 @@ public final class Coordinator: ObservableObject {
         }
         var position = time
         var useRate = rate
+        var manual = pb?.manualRate ?? false
         if let pb = pb, !mine {
             let est = estimatePosition(pb, now: scheduler.nowMillis)
             let dur = duration > 0 ? duration : pb.duration
@@ -879,13 +919,20 @@ public final class Coordinator: ObservableObject {
                 player.seek(est)
                 position = est
             }
-            if abs(pb.rate - rate) > 0.01 {
-                player.setRate(pb.rate)
-                useRate = pb.rate
+        }
+        if pickedInPlayer(rate) {
+            // Picked in YouTube's menu before pressing play: keep it for the session.
+            manual = true
+            requestedRate = rate
+        } else {
+            let want = startRate()
+            if abs(rate - want) > 0.01 {
+                playerSetRate(want)
+                useRate = want
             }
         }
         let dur = duration > 0 ? duration : (pb?.duration ?? 0)
-        commit(s, myPlayback(pb?.index ?? 0, position, dur, true, useRate))
+        commit(s, myPlayback(pb?.index ?? 0, position, dur, true, useRate, manualRate: manual))
         positionedRev = local?.rev ?? 0
     }
 
@@ -905,24 +952,27 @@ public final class Coordinator: ObservableObject {
         let n = scheduler.nowMillis
         let expectedPos = pb.position + Double(n - pb.at) / 1000.0 * pb.rate
         let markWatched = duration > 0 && time >= duration * 0.9 && !s.watched.contains(pb.index)
+        let picked = pickedInPlayer(rate)
+        if picked { requestedRate = rate }
+        let manual = pb.manualRate || picked
         let needed = abs(time - expectedPos) > Timing.seekThreshold
             || abs(rate - pb.rate) > 0.01
+            || manual != pb.manualRate
             || n - pb.at >= Timing.heartbeatMs
             || (pb.duration <= 0 && duration > 0)
             || markWatched
         guard needed else { return }
         var session = s
         if markWatched { session.watched = Array(Set(s.watched + [pb.index])).sorted() }
-        commit(session, myPlayback(pb.index, time, duration > 0 ? duration : pb.duration, true, rate))
+        commit(session, myPlayback(pb.index, time, duration > 0 ? duration : pb.duration, true, rate, manualRate: manual))
         positionedRev = local?.rev ?? 0
     }
 
     private func enforce(_ expected: String) {
         notify("🔒 Odak modu: bu oturumda başka video açılamaz.")
         let pb = local?.playback
-        let rate = pb?.rate ?? defaultRate
         if let pb = pb, pb.device == deviceId, localPlaying {
-            player.load(expected, start: lastTime, rate: rate)
+            playerLoad(expected, start: lastTime, rate: pb.rate)
         } else {
             let pos: Double
             if let pb = pb {
@@ -930,7 +980,7 @@ public final class Coordinator: ObservableObject {
             } else {
                 pos = 0
             }
-            player.cue(expected, start: pos, rate: rate)
+            playerCue(expected, start: pos, rate: startRate())
             localPlaying = false
         }
         loadedVideo = expected
@@ -944,7 +994,7 @@ public final class Coordinator: ObservableObject {
     }
 
     private func cueAt(_ videoId: String, _ position: Double) {
-        player.cue(videoId, start: position, rate: local?.playback?.rate ?? defaultRate)
+        playerCue(videoId, start: position, rate: startRate())
         loadedVideo = videoId
         lastTime = position
         positionedRev = local?.rev ?? 0

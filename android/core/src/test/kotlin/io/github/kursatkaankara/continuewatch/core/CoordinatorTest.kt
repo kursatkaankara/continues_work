@@ -478,7 +478,7 @@ class CoordinatorTest {
     }
 
     @Test
-    fun defaultRateStartsSessionsAndTravelsWithHandoff() = runTest {
+    fun defaultRateIsUsedWheneverPlaybackStartsHere() = runTest {
         val (mac, phone) = pair()
         mac.c.setDefaultRate(1.5)
         assertEquals(1.5, mac.ui.defaultRate)
@@ -487,14 +487,26 @@ class CoordinatorTest {
         assertEquals(1.5, mac.player.playbackRate)
         assertEquals(1.5, mac.ui.playback!!.rate)
         assertEquals(1.5, phone.ui.playback!!.rate)
+        assertFalse(mac.ui.playback!!.manualRate)
 
-        // The speed is part of the shared state: the phone continues at 1.5x whatever its own default.
+        // Each device starts at its own default speed.
         assertEquals(1.0, phone.ui.defaultRate)
         phone.c.continueHere()
-        runCurrent()
-        assertEquals(1.5, phone.player.playbackRate)
-        assertEquals(1.5, phone.ui.playback!!.rate)
+        play(phone, 2)
+        assertEquals(1.0, phone.player.playbackRate)
+        assertEquals(1.0, mac.ui.playback!!.rate)
         assertEquals(phone.c.deviceId, mac.ui.playback!!.device)
+
+        // Changing the default while playing applies right away.
+        phone.c.setDefaultRate(1.25)
+        runCurrent()
+        assertEquals(1.25, phone.player.playbackRate)
+        assertEquals(1.25, mac.ui.playback!!.rate)
+
+        mac.c.continueHere()
+        play(mac, 2)
+        assertEquals(1.5, mac.player.playbackRate)
+        assertEquals(1.5, phone.ui.playback!!.rate)
 
         // Stored per device; unsupported values snap to the closest YouTube speed.
         assertEquals(1.5, Device(this, FakeBroker(), "MacBook", "mac", mac.store).ui.defaultRate)
@@ -505,10 +517,73 @@ class CoordinatorTest {
     }
 
     @Test
-    fun playlistItemsKeepTheSessionRate() = runTest {
+    fun defaultRateAppliesToASessionStartedBefore() = runTest {
+        val broker = FakeBroker()
+        val (mac, _) = pair(broker)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+        mac.player.pause()
+        runCurrent()
+        assertEquals(1.0, mac.ui.playback!!.rate)
+
+        // The default is set afterwards: the waiting video picks it up...
+        mac.c.setDefaultRate(1.75)
+        runCurrent()
+        assertEquals(1.75, mac.player.playbackRate)
+
+        // ...and so does the app opened again later.
+        mac.c.onBackground()
+        runCurrent()
+        val again = Device(this, broker, "MacBook", "mac", mac.store)
+        again.c.start()
+        again.c.onPlayerReady()
+        settle()
+        assertTrue(again.player.log.any { it.startsWith("cue abcdefghijk") })
+        assertEquals(1.75, again.player.playbackRate)
+        again.player.play()
+        play(again, 2)
+        assertEquals(1.75, again.player.playbackRate)
+        assertEquals(1.75, again.ui.playback!!.rate)
+        assertFalse(again.ui.playback!!.manualRate)
+    }
+
+    @Test
+    fun speedPickedInThePlayerTravelsWithTheSession() = runTest {
+        val (mac, phone) = pair()
+        mac.c.setDefaultRate(1.5)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 3)
+
+        // Picked in YouTube's own menu.
+        mac.player.playbackRate = 2.0
+        play(mac, 2)
+        assertEquals(2.0, mac.ui.playback!!.rate)
+        assertTrue(mac.ui.playback!!.manualRate)
+        assertTrue(phone.ui.playback!!.manualRate)
+
+        // It wins over the other device's default and over default changes.
+        phone.c.continueHere()
+        play(phone, 2)
+        assertEquals(2.0, phone.player.playbackRate)
+        phone.c.setDefaultRate(1.25)
+        runCurrent()
+        assertEquals(2.0, phone.player.playbackRate)
+
+        // A new session starts at the default again.
+        assertTrue(phone.c.forceEnd("bitir"))
+        runCurrent()
+        startVideo(phone, "https://youtu.be/ABCDEFGHIJK")
+        play(phone, 2)
+        assertEquals(1.25, phone.player.playbackRate)
+        assertEquals(1.25, mac.ui.playback!!.rate)
+        assertFalse(mac.ui.playback!!.manualRate)
+    }
+
+    @Test
+    fun playlistItemsStartAtTheDefaultOrPickedRate() = runTest {
         val (mac, _) = pair()
         mac.c.setDefaultRate(1.25)
-        mac.player.playlists = mapOf("PLtestlist123" to listOf("aaaaaaaaaaa", "bbbbbbbbbbb"))
+        mac.player.playlists = mapOf("PLtestlist123" to listOf("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"))
         mac.c.submitLink("https://www.youtube.com/playlist?list=PLtestlist123")
         runCurrent()
         mac.c.confirmStart()
@@ -520,6 +595,14 @@ class CoordinatorTest {
         assertEquals(1, mac.ui.currentIndex)
         assertEquals(1.25, mac.player.playbackRate)
         assertEquals(1.25, mac.ui.playback!!.rate)
+
+        mac.player.playbackRate = 1.75 // picked in the player
+        play(mac, 2)
+        mac.player.end()
+        runCurrent()
+        assertEquals(2, mac.ui.currentIndex)
+        assertEquals(1.75, mac.player.playbackRate)
+        assertEquals(1.75, mac.ui.playback!!.rate)
     }
 
     @Test

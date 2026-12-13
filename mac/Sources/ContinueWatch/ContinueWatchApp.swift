@@ -31,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SingleInstance.resolve { [weak self] in self?.startUp() }
+    }
+
+    private func startUp() {
         let model = AppModel.shared
         model.coordinator.start()
         let ws = NSWorkspace.shared.notificationCenter
@@ -73,6 +77,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.coordinator.onBackground()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
+    }
+}
+
+/// Two copies of the app (say one in Applications, an old one on the Desktop) share one
+/// device identity and settings, and would fight over the session when open together.
+/// Only the newest build keeps running.
+enum SingleInstance {
+    static func resolve(then proceed: @escaping () -> Void) {
+        let me = NSRunningApplication.current
+        guard let id = Bundle.main.bundleIdentifier else { proceed(); return }
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .filter { $0.processIdentifier != me.processIdentifier && !$0.isTerminated }
+        guard !others.isEmpty else { proceed(); return }
+        let mine = build(Bundle.main.bundleURL)
+        if let keep = others.first(where: { build($0.bundleURL) >= mine }) {
+            NSLog("ContinueWatch: another copy is already open (%@), quitting this one", keep.bundleURL?.path ?? "?")
+            keep.activate(options: [])
+            NSApp.terminate(nil)
+            return
+        }
+        for other in others {
+            NSLog("ContinueWatch: closing an older copy (%@)", other.bundleURL?.path ?? "?")
+            if !other.terminate() { other.forceTerminate() }
+        }
+        // Start once they are gone, so their goodbye messages come before our hello.
+        let deadline = Date().addingTimeInterval(5)
+        func wait() {
+            if others.allSatisfy({ $0.isTerminated }) || Date() > deadline {
+                others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
+                proceed()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: wait)
+            }
+        }
+        wait()
+    }
+
+    private static func build(_ url: URL?) -> Int {
+        guard let url = url, let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let v = info["CFBundleVersion"] as? String else { return 0 }
+        return Int(v) ?? 0
     }
 }
 

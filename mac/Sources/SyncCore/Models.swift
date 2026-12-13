@@ -62,9 +62,11 @@ public struct PlaybackDoc: Codable, Equatable {
     public var at: Int64
     public var device: String
     public var deviceName: String
+    /// The speed was picked in the player's own menu during this session (it then wins over device defaults).
+    public var manualRate: Bool
 
     public init(index: Int = 0, position: Double = 0, duration: Double = 0, playing: Bool = false, rate: Double = 1,
-                at: Int64 = 0, device: String = "", deviceName: String = "") {
+                at: Int64 = 0, device: String = "", deviceName: String = "", manualRate: Bool = false) {
         self.index = index
         self.position = position
         self.duration = duration
@@ -73,9 +75,10 @@ public struct PlaybackDoc: Codable, Equatable {
         self.at = at
         self.device = device
         self.deviceName = deviceName
+        self.manualRate = manualRate
     }
 
-    enum CodingKeys: String, CodingKey { case index, position, duration, playing, rate, at, device, deviceName }
+    enum CodingKeys: String, CodingKey { case index, position, duration, playing, rate, at, device, deviceName, manualRate }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -87,6 +90,7 @@ public struct PlaybackDoc: Codable, Equatable {
         at = try c.decodeIfPresent(Int64.self, forKey: .at) ?? 0
         device = try c.decodeIfPresent(String.self, forKey: .device) ?? ""
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        manualRate = try c.decodeIfPresent(Bool.self, forKey: .manualRate) ?? false
     }
 }
 

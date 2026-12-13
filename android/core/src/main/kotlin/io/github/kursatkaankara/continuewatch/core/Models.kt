@@ -48,6 +48,8 @@ data class PlaybackDoc(
     val at: Long = 0,
     val device: String = "",
     val deviceName: String = "",
+    /** The speed was picked in the player's own menu during this session (it then wins over device defaults). */
+    val manualRate: Boolean = false,
 )
 
 @Serializable

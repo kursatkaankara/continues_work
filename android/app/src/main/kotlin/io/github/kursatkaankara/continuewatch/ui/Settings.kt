@@ -201,8 +201,9 @@ private fun PlaybackSection(state: UiState, coordinator: Coordinator) {
             }
         }
         Text(
-            "Bu telefonda başlattığın videolar bu hızla başlar. Mac'te devam edince aynı hız korunur; " +
-                "YouTube oynatıcısının menüsünden istediğin an değiştirebilirsin.",
+            "Video bu telefonda her başladığında (yeni video, kaldığın yerden devam, sonraki video) bu hızla oynar. " +
+                "İzlerken YouTube oynatıcısının menüsünden hızı değiştirirsen o hız oturum bitene kadar " +
+                "iki cihazda da korunur.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.secondary,
         )

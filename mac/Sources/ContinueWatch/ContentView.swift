@@ -477,7 +477,7 @@ struct SettingsView: View {
                         }
                         .pickerStyle(.menu)
                         .frame(maxWidth: 280)
-                        Text("Bu Mac'te başlattığın videolar bu hızla başlar. Telefonda devam edince aynı hız korunur; YouTube oynatıcısının menüsünden istediğin an değiştirebilirsin.")
+                        Text("Video bu Mac'te her başladığında (yeni video, kaldığın yerden devam, sonraki video) bu hızla oynar. İzlerken YouTube oynatıcısının menüsünden hızı değiştirirsen o hız oturum bitene kadar iki cihazda da korunur.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Divider()

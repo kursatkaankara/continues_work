@@ -146,6 +146,8 @@ class Coordinator(
     private var crypto: ChannelCrypto? = null
     private var brokers: List<String> = DEFAULT_BROKERS
     private var defaultRate = 1.0
+    /** Speed last given to the player; a different reported speed was picked in YouTube's menu. */
+    private var requestedRate = 1.0
 
     private var transport: Transport? = null
     private var transportEpoch = 0
@@ -283,6 +285,18 @@ class Coordinator(
         if (r == defaultRate) return
         defaultRate = r
         store.put(K_DEFAULT_RATE, r.toString())
+        // Takes effect right away here, unless a speed was picked in the player this session.
+        val s = active()
+        val pb = local?.playback
+        if (s != null && pb != null && !pb.manualRate) {
+            if (localPlaying && pb.device == deviceId) {
+                playerSetRate(r)
+                commit(s, myPlayback(pb.index, lastTime, durationOr(pb), true, r))
+                positionedRev = local?.rev ?: 0
+            } else if (!localPlaying && loadedVideo != null) {
+                playerSetRate(r) // the video waiting here starts at it
+            }
+        }
         emit()
     }
 
@@ -553,8 +567,41 @@ class Coordinator(
 
     private fun active(): SessionDoc? = local?.session?.takeIf { it.isActive }
 
-    private fun myPlayback(index: Int, position: Double, duration: Double, playing: Boolean, rate: Double) =
-        PlaybackDoc(index, position, duration, playing, rate, now(), deviceId, deviceName)
+    private fun myPlayback(
+        index: Int,
+        position: Double,
+        duration: Double,
+        playing: Boolean,
+        rate: Double,
+        manualRate: Boolean = local?.playback?.manualRate ?: false,
+    ) = PlaybackDoc(index, position, duration, playing, rate, now(), deviceId, deviceName, manualRate)
+
+    /**
+     * Speed playback starts at on this device: a speed picked in the player during this
+     * session (on any device) wins, otherwise this device's default speed.
+     */
+    private fun startRate(): Double {
+        val pb = local?.playback
+        return if (pb != null && pb.manualRate && active() != null) pb.rate else defaultRate
+    }
+
+    private fun playerLoad(videoId: String, start: Double, rate: Double) {
+        requestedRate = rate
+        player.load(videoId, start, rate)
+    }
+
+    private fun playerCue(videoId: String, start: Double, rate: Double) {
+        requestedRate = rate
+        player.cue(videoId, start, rate)
+    }
+
+    private fun playerSetRate(rate: Double) {
+        requestedRate = rate
+        player.setRate(rate)
+    }
+
+    /** The player reports a speed nobody asked for: it was picked in YouTube's own menu. */
+    private fun pickedInPlayer(rate: Double) = abs(rate - requestedRate) > 0.01
 
     private fun durationOr(pb: PlaybackDoc): Double = if (lastDuration > 0) lastDuration else pb.duration
 
@@ -652,11 +699,11 @@ class Coordinator(
         )
         playerError = null
         val videoId = p.items[p.startIndex]
-        player.load(videoId, p.startSeconds, defaultRate)
+        playerLoad(videoId, p.startSeconds, defaultRate)
         loadedVideo = videoId
         lastTime = p.startSeconds
         lastDuration = 0.0
-        commit(session, myPlayback(p.startIndex, p.startSeconds, 0.0, true, defaultRate))
+        commit(session, myPlayback(p.startIndex, p.startSeconds, 0.0, true, defaultRate, manualRate = false))
         positionedRev = local?.rev ?: 0
         requestTitles(session)
     }
@@ -672,7 +719,7 @@ class Coordinator(
             estimatePosition(pb, now())
         }
         playerError = null
-        player.load(target, pos, pb.rate)
+        playerLoad(target, pos, startRate())
         loadedVideo = target
         positionedRev = local?.rev ?: 0
         emit()
@@ -788,8 +835,8 @@ class Coordinator(
     private fun goTo(s: SessionDoc, index: Int) {
         playerError = null
         val videoId = s.items[index]
-        val rate = local?.playback?.rate ?: defaultRate
-        player.load(videoId, 0.0, rate)
+        val rate = startRate()
+        playerLoad(videoId, 0.0, rate)
         loadedVideo = videoId
         lastTime = 0.0
         lastDuration = 0.0
@@ -913,6 +960,7 @@ class Coordinator(
         }
         var position = time
         var useRate = rate
+        var manual = pb?.manualRate ?: false
         if (pb != null && !mine) {
             // We are taking over. If the other device moved on since we positioned
             // the player, jump to its current position.
@@ -923,14 +971,21 @@ class Coordinator(
                 player.seek(est)
                 position = est
             }
-            if (abs(pb.rate - rate) > 0.01) {
-                player.setRate(pb.rate)
-                useRate = pb.rate
+        }
+        if (pickedInPlayer(rate)) {
+            // Picked in YouTube's menu before pressing play: keep it for the session.
+            manual = true
+            requestedRate = rate
+        } else {
+            val want = startRate()
+            if (abs(rate - want) > 0.01) {
+                playerSetRate(want)
+                useRate = want
             }
         }
         val index = pb?.index ?: 0
         val dur = if (duration > 0) duration else pb?.duration ?: 0.0
-        commit(s, myPlayback(index, position, dur, true, useRate))
+        commit(s, myPlayback(index, position, dur, true, useRate, manual))
         positionedRev = local?.rev ?: 0
     }
 
@@ -953,26 +1008,29 @@ class Coordinator(
         val n = now()
         val expectedPos = pb.position + (n - pb.at) / 1000.0 * pb.rate
         val markWatched = duration > 0 && time >= duration * 0.9 && pb.index !in s.watched
+        val picked = pickedInPlayer(rate)
+        if (picked) requestedRate = rate
+        val manual = pb.manualRate || picked
         val needed = abs(time - expectedPos) > Timing.SEEK_THRESHOLD_S ||
             abs(rate - pb.rate) > 0.01 ||
+            manual != pb.manualRate ||
             n - pb.at >= Timing.HEARTBEAT_MS ||
             (pb.duration <= 0 && duration > 0) ||
             markWatched
         if (!needed) return
         val session = if (markWatched) s.copy(watched = (s.watched + pb.index).distinct().sorted()) else s
-        commit(session, myPlayback(pb.index, time, if (duration > 0) duration else pb.duration, true, rate))
+        commit(session, myPlayback(pb.index, time, if (duration > 0) duration else pb.duration, true, rate, manual))
         positionedRev = local?.rev ?: 0
     }
 
     private fun enforce(expected: String) {
         notify("🔒 Odak modu: bu oturumda başka video açılamaz.")
         val pb = local?.playback
-        val rate = pb?.rate ?: defaultRate
         if (pb != null && pb.device == deviceId && localPlaying) {
-            player.load(expected, lastTime, rate)
+            playerLoad(expected, lastTime, pb.rate)
         } else {
             val pos = if (pb == null) 0.0 else if (pb.device == deviceId) pb.position else estimatePosition(pb, now())
-            player.cue(expected, pos, rate)
+            playerCue(expected, pos, startRate())
             localPlaying = false
         }
         loadedVideo = expected
@@ -989,7 +1047,7 @@ class Coordinator(
     }
 
     private fun cueAt(videoId: String, position: Double) {
-        player.cue(videoId, position, local?.playback?.rate ?: defaultRate)
+        playerCue(videoId, position, startRate())
         loadedVideo = videoId
         lastTime = position
         positionedRev = local?.rev ?: 0
