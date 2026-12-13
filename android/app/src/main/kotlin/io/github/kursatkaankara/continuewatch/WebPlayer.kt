@@ -93,8 +93,8 @@ class WebPlayer(context: Context, private val origin: String) : PlayerPort {
 
     private fun q(s: String) = JsonPrimitive(s).toString()
 
-    override fun cue(videoId: String, start: Double) = js("cw.cue(${q(videoId)}, $start)")
-    override fun load(videoId: String, start: Double) = js("cw.load(${q(videoId)}, $start)")
+    override fun cue(videoId: String, start: Double, rate: Double) = js("cw.cue(${q(videoId)}, $start, $rate)")
+    override fun load(videoId: String, start: Double, rate: Double) = js("cw.load(${q(videoId)}, $start, $rate)")
     override fun play() = js("cw.play()")
     override fun pause() = js("cw.pause()")
     override fun seek(seconds: Double) = js("cw.seek($seconds)")

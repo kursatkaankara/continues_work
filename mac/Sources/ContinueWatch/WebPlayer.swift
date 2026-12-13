@@ -8,6 +8,8 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
     let webView: WKWebView
     weak var coordinator: Coordinator?
     private let origin: URL
+    /// CI self-test: a local test page is shown instead of the YouTube player.
+    private var selfTestDirectory: URL?
     private var pageReady = false
     private var pending: [String] = []
 
@@ -28,7 +30,29 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
         reload()
     }
 
+    /// CI self-test of the frame capture: plays a local video file instead of YouTube.
+    func loadSelfTest(video: URL) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cw-selftest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let copy = dir.appendingPathComponent("sample." + video.pathExtension)
+        try FileManager.default.copyItem(at: video, to: copy)
+        let html = """
+        <!DOCTYPE html><html><body style="margin:0;background:#000;overflow:hidden">
+        <video src="\(copy.lastPathComponent)" autoplay muted loop playsinline
+          style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video>
+        </body></html>
+        """
+        let page = dir.appendingPathComponent("index.html")
+        try html.write(to: page, atomically: true, encoding: .utf8)
+        selfTestDirectory = dir
+        webView.loadFileURL(page, allowingReadAccessTo: dir)
+    }
+
     func reload() {
+        if let dir = selfTestDirectory {
+            webView.loadFileURL(dir.appendingPathComponent("index.html"), allowingReadAccessTo: dir)
+            return
+        }
         pageReady = false
         let html = WebPlayer.loadPlayerHTML()
             .replacingOccurrences(of: "/*CW_CONFIG*/", with: "window.CW_CONFIG={fs:1,platform:'mac'};")
@@ -39,7 +63,7 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
     /// Logs bridge traffic (CI smoke test / debugging): CW_DEBUG=1 or CW_AUTOTEST_LINK set.
     static let verbose: Bool = {
         let env = ProcessInfo.processInfo.environment
-        return env["CW_DEBUG"] != nil || env["CW_AUTOTEST_LINK"] != nil
+        return env["CW_DEBUG"] != nil || env["CW_AUTOTEST_LINK"] != nil || env["CW_SELFTEST_VIDEO"] != nil
     }()
 
     static func loadPlayerHTML() -> String {
@@ -66,8 +90,8 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
 
     private func n(_ d: Double) -> String { d.isFinite ? String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), d) : "0" }
 
-    func cue(_ videoId: String, start: Double) { js("cw.cue(\(q(videoId)), \(n(start)))") }
-    func load(_ videoId: String, start: Double) { js("cw.load(\(q(videoId)), \(n(start)))") }
+    func cue(_ videoId: String, start: Double, rate: Double) { js("cw.cue(\(q(videoId)), \(n(start)), \(n(rate)))") }
+    func load(_ videoId: String, start: Double, rate: Double) { js("cw.load(\(q(videoId)), \(n(start)), \(n(rate)))") }
     func play() { js("cw.play()") }
     func pause() { js("cw.pause()") }
     func seek(_ seconds: Double) { js("cw.seek(\(n(seconds)))") }
@@ -140,6 +164,9 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
     }
 
     private func isAllowed(_ url: URL, mainFrame: Bool) -> Bool {
+        if let dir = selfTestDirectory, url.isFileURL {
+            return url.resolvingSymlinksInPath().path.hasPrefix(dir.resolvingSymlinksInPath().path)
+        }
         if mainFrame {
             return url.absoluteString.hasPrefix(origin.absoluteString) || url.absoluteString == "about:blank"
         }

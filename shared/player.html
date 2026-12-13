@@ -31,6 +31,10 @@
   var lastState = -1;
   var resolveReq = null;
   var resolveTimer = null;
+  // Speed requested by the app. YouTube ignores setPlaybackRate until a video plays,
+  // so it is (re)applied when playback starts and reported as current until confirmed.
+  var wantRate = null;
+  var wantRateSince = 0;
 
   function post(msg) {
     var s = JSON.stringify(msg);
@@ -55,12 +59,36 @@
     return null;
   }
 
+  function playerRate() {
+    try { return player.getPlaybackRate() || 1; } catch (e) { return 1; }
+  }
+
+  function setWantRate(r) {
+    if (!(r > 0)) return;
+    wantRate = r;
+    wantRateSince = 0;
+    applyWantRate();
+  }
+
+  function applyWantRate() {
+    if (wantRate === null) return;
+    try { if (Math.abs(playerRate() - wantRate) > 0.01) player.setPlaybackRate(wantRate); } catch (e) { /* ignore */ }
+  }
+
+  function reportedRate() {
+    var r = playerRate();
+    if (wantRate === null) return r;
+    if (Math.abs(r - wantRate) < 0.01) { wantRate = null; return r; }
+    // Not confirmed within a few seconds of playing: the speed is not available.
+    if (wantRateSince && Date.now() - wantRateSince > 8000) { wantRate = null; return r; }
+    return wantRate;
+  }
+
   function snapshot(type) {
-    var time = 0, dur = 0, rate = 1;
+    var time = 0, dur = 0;
     try { time = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
     try { dur = player.getDuration() || 0; } catch (e) { /* ignore */ }
-    try { rate = player.getPlaybackRate() || 1; } catch (e) { /* ignore */ }
-    return { t: type, s: lastState, id: currentId(), time: time, dur: dur, rate: rate };
+    return { t: type, s: lastState, id: currentId(), time: time, dur: dur, rate: reportedRate() };
   }
 
   function sendMeta() {
@@ -86,17 +114,23 @@
   }
 
   window.cw = {
-    cue: function (id, start) {
-      run(function () { player.cueVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) }); });
+    cue: function (id, start, rate) {
+      run(function () {
+        player.cueVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) });
+        setWantRate(rate);
+      });
     },
-    load: function (id, start) {
-      run(function () { player.loadVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) }); });
+    load: function (id, start, rate) {
+      run(function () {
+        player.loadVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) });
+        setWantRate(rate);
+      });
     },
     play: function () { run(function () { player.playVideo(); }); },
     pause: function () { run(function () { player.pauseVideo(); }); },
     seek: function (t) { run(function () { player.seekTo(Math.max(0, t), true); }); },
     stop: function () { run(function () { player.stopVideo(); }); },
-    rate: function (r) { run(function () { player.setPlaybackRate(r); }); },
+    rate: function (r) { run(function () { setWantRate(r); }); },
     snap: function () { run(function () { post(snapshot('tick')); }); },
     resolvePlaylist: function (list, req) {
       run(function () {
@@ -145,10 +179,20 @@
         },
         onStateChange: function (e) {
           lastState = e.data;
+          if ((e.data === 1 || e.data === 3) && wantRate !== null) {
+            if (!wantRateSince) wantRateSince = Date.now();
+            applyWantRate();
+          }
           post(snapshot('state'));
           if (e.data === 1 || e.data === 5) sendMeta();
         },
-        onPlaybackRateChange: function () { post(snapshot('tick')); },
+        onPlaybackRateChange: function (e) {
+          // A different speed picked in YouTube's own menu wins over the requested one.
+          if (wantRate !== null && Math.abs(e.data - wantRate) > 0.01 && wantRateSince && Date.now() - wantRateSince > 1500) {
+            wantRate = null;
+          }
+          post(snapshot('tick'));
+        },
         onError: function (e) {
           if (resolveReq !== null) { finishResolve([], 'error ' + e.data); return; }
           post({ t: 'error', code: e.data, id: currentId() });

@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kursatkaankara.continuewatch.core.Coordinator
+import io.github.kursatkaankara.continuewatch.core.PlaybackRates
 import io.github.kursatkaankara.continuewatch.core.SessionKind
 import io.github.kursatkaankara.continuewatch.core.SessionStatus
 import io.github.kursatkaankara.continuewatch.core.UiState
@@ -97,6 +98,7 @@ fun AppRoot(
     onOpenExternally: (String) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     onImmersive: (Boolean) -> Unit,
+    onPinWidget: () -> Boolean,
 ) {
     val state by coordinator.state.collectAsStateWithLifecycle()
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -189,7 +191,7 @@ fun AppRoot(
 
     if (showSettings) {
         BackHandler { showSettings = false }
-        SettingsDialog(state, coordinator, versionName, onScanQr) { showSettings = false }
+        SettingsDialog(state, coordinator, versionName, onScanQr, onPinWidget) { showSettings = false }
     }
 }
 
@@ -271,6 +273,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.sessionContent(
             if (s.kind == SessionKind.PLAYLIST) {
                 Text("Video ${index + 1} / ${s.items.size} · ${s.watched.size} izlendi", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                 if (currentId != null) Text(state.titleOf(currentId), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (pb != null && kotlin.math.abs(pb.rate - 1.0) > 0.01) {
+                Text("Hız: ${PlaybackRates.label(pb.rate)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             }
         }
     }

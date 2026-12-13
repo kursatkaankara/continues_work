@@ -45,6 +45,7 @@ Ayarlardan kendi broker'ınız girilebilir (her iki cihaz aynı listeyi kullanma
 |---|---|---|---|
 | `cwsync/v1/<topicId>/state` | evet | 1 | `StateDoc` |
 | `cwsync/v1/<topicId>/presence/<deviceId>` | evet | 1 | `PresenceDoc` (LWT: `online=false`) |
+| `cwsync/v1/<topicId>/frame/<deviceId>` | evet | 1 | `FrameDoc` (sahne karesi, bkz. §10) |
 
 Abonelik: `cwsync/v1/<topicId>/#`.
 
@@ -76,6 +77,14 @@ Abonelik: `cwsync/v1/<topicId>/#`.
 
 // PresenceDoc
 { "device": "android-77", "name": "Pixel", "platform": "android", "online": true, "at": 1765500000000 }
+
+// FrameDoc – oynayan cihazın son sahne karesi (Android widget'ı için)
+{
+  "v": 1, "sessionId": "uuid", "videoId": "…", "index": 1,
+  "position": 123.5,         // karenin alındığı saniye
+  "at": 1765500123000, "device": "mac-1234", "deviceName": "MacBook",
+  "jpeg": "<base64>"         // siyah bantları kırpılmış, en çok 640 px genişlik, ~120 KB
+}
 ```
 
 Bilinmeyen alanlar yok sayılır (ileri uyumluluk).
@@ -122,14 +131,25 @@ Bilinmeyen alanlar yok sayılır (ileri uyumluluk).
 * Konum tahmini: `position + min(now - at, 15 sn) * rate` (oynuyorsa).
   `now - at > 30 sn` ise yayın bayat kabul edilir (cihaz kapanmış olabilir).
 * Uygulama arka plana geçince/kapanınca yerel oynatma duraklatılır ve son konum yayınlanır.
+* **Hız.** Her cihazın yerel bir *varsayılan hızı* vardır (yalnızca o cihazda saklanır,
+  YouTube hızlarına yuvarlanır: 0,25 … 2). Yeni oturum, başlatan cihazın varsayılan
+  hızıyla başlar. Sonrasında hız `playback.rate` ile belgede taşınır: devralan cihaz ve
+  listedeki sonraki videolar aynı hızla oynar.
+* **Kaldığın yerden sürdür (widget).** `requestResume()`: bağlanınca ilk durum belgesi
+  beklenir (en çok 5 sn), sonra en güncel konumdan "Burada devam et" uygulanır. Hiç
+  belge gelmezse yerel kopya kullanılır; aktif oturum yoksa yalnızca uyarı gösterilir.
 
 ## 9. Oynatıcı köprüsü (`shared/player.html`)
 
 Sayfa `https://<uygulama-kimliği>` taban adresiyle yüklenir; YouTube bunu
 gömme kaynağı (origin/referrer) olarak kullanır.
 
-native → JS: `cw.cue(id, t)`, `cw.load(id, t)`, `cw.play()`, `cw.pause()`,
+native → JS: `cw.cue(id, t, r)`, `cw.load(id, t, r)`, `cw.play()`, `cw.pause()`,
 `cw.seek(t)`, `cw.stop()`, `cw.rate(r)`, `cw.snap()`, `cw.resolvePlaylist(listId, req)`.
+
+İstenen hız (`r`) video oynamaya/yüklenmeye başladığında uygulanır ve YouTube onu
+onaylayana kadar (en çok 8 sn) raporlarda istenen hız bildirilir. Uygulandıktan
+1,5 sn sonra kullanıcının YouTube menüsünden yaptığı değişiklik geçerli olur.
 
 JS → native (JSON metin):
 
@@ -142,3 +162,16 @@ JS → native (JSON metin):
 | `playlist` | `req`, `ids[]`, `err` |
 | `apiError` | – (IFrame API yüklenemedi) |
 | `log` | `msg` |
+
+## 10. Sahne karesi (widget)
+
+* Oynayan cihaz, oynatma sürerken ara ara oynatıcının görüntüsünü alır
+  (Mac: 4 sn sonra ilk, sonra 20 sn'de bir; Android: 4 sn sonra ilk, sonra 15 sn'de
+  bir ve uygulama arka plana geçerken). Siyah (letterbox) bantlar kırpılır; tamamen
+  karanlık ya da düz renkli kareler (yükleniyor, reklam arası vb.) atılır.
+* Mac kareyi `frame/<deviceId>` konusuna retained olarak yayınlar. Sadece aktif
+  oturumun o anki videosuna ait kareler gönderilir. Bir eş çevrimiçi olunca son kare
+  durum belgesiyle birlikte yeniden yayınlanır.
+* Alıcı kendi karelerini yok sayar. Android, kareyi ancak oturum kimliği ve video
+  widget'ın gösterdiğiyle aynıysa kullanır; yoksa YouTube küçük resmine
+  (`i.ytimg.com/vi/<id>/hqdefault.jpg`, ortadaki 16:9 bant) düşer.

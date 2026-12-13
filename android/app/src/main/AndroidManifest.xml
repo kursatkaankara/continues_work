@@ -37,6 +37,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Home screen widget: the scene where you left off. -->
+        <receiver
+            android:name=".widget.ResumeWidget"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_resume_info" />
+        </receiver>
+
         <!-- QR scanner from zxing-android-embedded: follow the device orientation. -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"

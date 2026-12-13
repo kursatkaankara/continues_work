@@ -2,8 +2,10 @@ import Foundation
 
 /// The embedded YouTube player, driven by the coordinator.
 public protocol PlayerPort: AnyObject {
-    func cue(_ videoId: String, start: Double)
-    func load(_ videoId: String, start: Double)
+    /// Shows the video at `start` without playing; `rate` applies once it plays.
+    func cue(_ videoId: String, start: Double, rate: Double)
+    /// Plays the video from `start` at `rate`.
+    func load(_ videoId: String, start: Double, rate: Double)
     func play()
     func pause()
     func seek(_ seconds: Double)

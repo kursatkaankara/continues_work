@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +52,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.kursatkaankara.continuewatch.core.Coordinator
 import io.github.kursatkaankara.continuewatch.core.PairingCode
+import io.github.kursatkaankara.continuewatch.core.PlaybackRates
 import io.github.kursatkaankara.continuewatch.core.UiState
 
 @Composable
@@ -57,6 +61,7 @@ fun SettingsDialog(
     coordinator: Coordinator,
     versionName: String,
     onScanQr: ((Boolean) -> Unit) -> Unit,
+    onPinWidget: () -> Boolean,
     onClose: () -> Unit,
 ) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -73,6 +78,10 @@ fun SettingsDialog(
                     PairingSection(state, coordinator, onScanQr)
                     HorizontalDivider()
                     DeviceSection(state, coordinator)
+                    HorizontalDivider()
+                    PlaybackSection(state, coordinator)
+                    HorizontalDivider()
+                    WidgetSection(onPinWidget)
                     HorizontalDivider()
                     BrokerSection(state, coordinator)
                     HorizontalDivider()
@@ -174,6 +183,49 @@ private fun DeviceSection(state: UiState, coordinator: Coordinator) {
         Text("Bu cihaz", fontWeight = FontWeight.SemiBold)
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Cihaz adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button(onClick = { coordinator.setDeviceName(name) }, enabled = name.isNotBlank() && name != state.deviceName) { Text("Kaydet") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaybackSection(state: UiState, coordinator: Coordinator) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Varsayılan oynatma hızı", fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (r in PlaybackRates.ALL) {
+                FilterChip(
+                    selected = state.defaultRate == r,
+                    onClick = { coordinator.setDefaultRate(r) },
+                    label = { Text(if (r == 1.0) "Normal" else PlaybackRates.label(r)) },
+                )
+            }
+        }
+        Text(
+            "Bu telefonda başlattığın videolar bu hızla başlar. Mac'te devam edince aynı hız korunur; " +
+                "YouTube oynatıcısının menüsünden istediğin an değiştirebilirsin.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.secondary,
+        )
+    }
+}
+
+@Composable
+private fun WidgetSection(onPinWidget: () -> Boolean) {
+    var unsupported by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Ana ekran widget'ı", fontWeight = FontWeight.SemiBold)
+        Text(
+            "Kaldığın sahneyi ana ekranda gösterir; dokununca video bu telefonda kaldığı yerden devam eder.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.secondary,
+        )
+        OutlinedButton(onClick = { unsupported = !onPinWidget() }) { Text("Ana ekrana ekle") }
+        if (unsupported) {
+            Text(
+                "Başlatıcın bunu desteklemiyor. Ana ekranda boş bir yere uzun bas → Widget'lar → Continue Watch.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }
 

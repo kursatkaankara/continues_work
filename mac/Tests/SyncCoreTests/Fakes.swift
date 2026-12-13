@@ -148,17 +148,19 @@ final class FakePlayer: PlayerPort {
         scheduler.post { [weak self] in self?.coordinator?.onPlayerState(s, videoId: id, time: t, duration: d, rate: r) }
     }
 
-    func cue(_ videoId: String, start: Double) {
+    func cue(_ videoId: String, start: Double, rate: Double) {
         log.append("cue \(videoId) \(Int(start))")
         self.videoId = videoId
         time = start
+        playbackRate = rate
         emit(PlayerState.cued)
     }
 
-    func load(_ videoId: String, start: Double) {
+    func load(_ videoId: String, start: Double, rate: Double) {
         log.append("load \(videoId) \(Int(start))")
         self.videoId = videoId
         time = start
+        playbackRate = rate
         emit(PlayerState.buffering)
         emit(PlayerState.playing)
     }

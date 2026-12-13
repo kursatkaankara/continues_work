@@ -156,6 +156,13 @@ private struct ControlBar: View {
                     .help("Sonraki video")
                 Spacer()
                 Text(statusLine).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if let pb = state.playback, abs(pb.rate - 1) > 0.01 {
+                    Text(PlaybackRates.label(pb.rate))
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                        .help("Oynatma hızı")
+                }
             } else {
                 Label("Odak oturumu başlatıldığında burada kontroller görünür.", systemImage: "info.circle")
                     .font(.callout).foregroundStyle(.secondary)
@@ -461,6 +468,20 @@ struct SettingsView: View {
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
+                        Text("Oynatma").font(.headline)
+                        Picker("Varsayılan hız", selection: Binding(get: { state.defaultRate },
+                                                                     set: { coordinator.setDefaultRate($0) })) {
+                            ForEach(PlaybackRates.all, id: \.self) { r in
+                                Text(r == 1 ? "Normal (1x)" : PlaybackRates.label(r)).tag(r)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 280)
+                        Text("Bu Mac'te başlattığın videolar bu hızla başlar. Telefonda devam edince aynı hız korunur; YouTube oynatıcısının menüsünden istediğin an değiştirebilirsin.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("Senkronizasyon sunucuları").font(.headline)
                         Text("MQTT-over-WebSocket adresleri, satır başına bir tane. Tüm cihazlarda aynı olmalı. Sunucular yalnızca uçtan uca şifrelenmiş veriyi görür.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -485,7 +506,7 @@ struct SettingsView: View {
                 .padding(20)
             }
         }
-        .frame(width: 520, height: 640)
+        .frame(width: 520, height: 700)
         .onAppear {
             name = state.deviceName
             brokers = state.brokers.joined(separator: "\n")

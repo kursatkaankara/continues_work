@@ -476,4 +476,136 @@ class CoordinatorTest {
         assertEquals(mac.ui.session!!.id, phone.ui.session?.id)
         assertTrue(phone.ui.remoteOwns)
     }
+
+    @Test
+    fun defaultRateStartsSessionsAndTravelsWithHandoff() = runTest {
+        val (mac, phone) = pair()
+        mac.c.setDefaultRate(1.5)
+        assertEquals(1.5, mac.ui.defaultRate)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 3)
+        assertEquals(1.5, mac.player.playbackRate)
+        assertEquals(1.5, mac.ui.playback!!.rate)
+        assertEquals(1.5, phone.ui.playback!!.rate)
+
+        // The speed is part of the shared state: the phone continues at 1.5x whatever its own default.
+        assertEquals(1.0, phone.ui.defaultRate)
+        phone.c.continueHere()
+        runCurrent()
+        assertEquals(1.5, phone.player.playbackRate)
+        assertEquals(1.5, phone.ui.playback!!.rate)
+        assertEquals(phone.c.deviceId, mac.ui.playback!!.device)
+
+        // Stored per device; unsupported values snap to the closest YouTube speed.
+        assertEquals(1.5, Device(this, FakeBroker(), "MacBook", "mac", mac.store).ui.defaultRate)
+        mac.c.setDefaultRate(0.8)
+        assertEquals(0.75, mac.ui.defaultRate)
+        assertEquals("0,75x", PlaybackRates.label(mac.ui.defaultRate))
+        assertEquals("2x", PlaybackRates.label(2.0))
+    }
+
+    @Test
+    fun playlistItemsKeepTheSessionRate() = runTest {
+        val (mac, _) = pair()
+        mac.c.setDefaultRate(1.25)
+        mac.player.playlists = mapOf("PLtestlist123" to listOf("aaaaaaaaaaa", "bbbbbbbbbbb"))
+        mac.c.submitLink("https://www.youtube.com/playlist?list=PLtestlist123")
+        runCurrent()
+        mac.c.confirmStart()
+        runCurrent()
+        play(mac, 2)
+        mac.player.playbackRate = 1.0 // a fresh video would start at 1x without the bridge
+        mac.player.end()
+        runCurrent()
+        assertEquals(1, mac.ui.currentIndex)
+        assertEquals(1.25, mac.player.playbackRate)
+        assertEquals(1.25, mac.ui.playback!!.rate)
+    }
+
+    @Test
+    fun framesReachTheOtherDevice() = runTest {
+        val broker = FakeBroker().apply { keepsRetained = false }
+        val (mac, phone) = pair(broker)
+        val frames = ArrayList<FrameDoc>()
+        phone.c.onFrame = { frames += it }
+        mac.c.onFrame = { error("own frame delivered back") }
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+
+        val jpeg = byteArrayOf(-1, -40, 1, 2, 3)
+        assertFalse(mac.c.publishFrame(jpeg, "zzzzzzzzzzz", 5.0), "not the current item")
+        assertTrue(mac.c.publishFrame(jpeg, "abcdefghijk", 5.0))
+        runCurrent()
+        val f = frames.single()
+        assertEquals(mac.ui.session!!.id, f.sessionId)
+        assertEquals("abcdefghijk", f.videoId)
+        assertEquals(5.0, f.position)
+        assertEquals("MacBook", f.deviceName)
+        assertTrue(jpeg.contentEquals(f.jpegBytes()))
+
+        // A device that comes back online gets the frame again, even from a broker without retained messages.
+        phone.c.onBackground()
+        runCurrent()
+        advanceTimeBy(1_000)
+        phone.c.onForeground()
+        settle()
+        assertEquals(2, frames.size)
+    }
+
+    @Test
+    fun resumeWaitsForTheLatestState() = runTest {
+        val (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+        phone.c.onBackground()
+        runCurrent()
+        play(mac, 55)
+        mac.c.togglePlay() // pause at 60 s
+        runCurrent()
+        assertFalse(mac.ui.playback!!.playing)
+
+        // Widget tap: the app comes to the foreground and asks to continue right away.
+        phone.player.log.clear()
+        phone.c.requestResume()
+        assertTrue(phone.player.log.none { it.startsWith("load") }, "must wait for the shared state")
+        phone.c.onForeground()
+        runCurrent()
+        assertEquals("load abcdefghijk 60", phone.player.log.first { it.startsWith("load") })
+        assertEquals(phone.c.deviceId, phone.ui.playback!!.device)
+        assertTrue(phone.ui.playback!!.playing)
+        assertEquals(phone.c.deviceId, mac.ui.playback!!.device)
+    }
+
+    @Test
+    fun resumeFallsBackToLocalStateWhenOffline() = runTest {
+        val broker = FakeBroker()
+        val (mac, phone) = pair(broker)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 20)
+        mac.c.togglePlay()
+        runCurrent()
+        phone.c.onBackground()
+        runCurrent()
+
+        broker.retained.clear()
+        broker.hold = true // nothing gets through
+        phone.player.log.clear()
+        phone.c.requestResume()
+        phone.c.onForeground()
+        runCurrent()
+        assertTrue(phone.player.log.none { it.startsWith("load") })
+        advanceTimeBy(Timing.RESUME_WAIT_MS + 10)
+        runCurrent()
+        assertEquals("load abcdefghijk 20", phone.player.log.first { it.startsWith("load") })
+    }
+
+    @Test
+    fun resumeWithoutSessionShowsNotice() = runTest {
+        val (_, phone) = pair()
+        phone.c.requestResume()
+        advanceTimeBy(Timing.RESUME_WAIT_MS + 10)
+        runCurrent()
+        assertEquals("Devam edilecek aktif oturum yok.", phone.ui.notice?.text)
+        assertTrue(phone.player.log.none { it.startsWith("load") })
+    }
 }

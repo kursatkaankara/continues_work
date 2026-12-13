@@ -322,6 +322,130 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertNotNil(phone.ui.session)
         XCTAssertTrue(phone.ui.remoteOwns)
     }
+
+    func testDefaultRateStartsSessionsAndTravelsWithHandoff() {
+        let (mac, phone) = pair()
+        mac.c.setDefaultRate(1.5)
+        XCTAssertEqual(mac.ui.defaultRate, 1.5)
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 3)
+        XCTAssertEqual(mac.player.playbackRate, 1.5)
+        XCTAssertEqual(mac.ui.playback?.rate, 1.5)
+        XCTAssertEqual(phone.ui.playback?.rate, 1.5)
+
+        // The speed is part of the shared state: the phone continues at 1.5x whatever its own default.
+        XCTAssertEqual(phone.ui.defaultRate, 1)
+        phone.c.continueHere()
+        scheduler.runCurrent()
+        XCTAssertEqual(phone.player.playbackRate, 1.5)
+        XCTAssertEqual(phone.ui.playback?.rate, 1.5)
+        XCTAssertEqual(mac.ui.playback?.device, phone.c.deviceId)
+
+        // Stored per device; unsupported values snap to the closest YouTube speed.
+        XCTAssertEqual(Device(scheduler, FakeBroker(), "MacBook", "mac", store: mac.store).ui.defaultRate, 1.5)
+        mac.c.setDefaultRate(0.8)
+        XCTAssertEqual(mac.ui.defaultRate, 0.75)
+        XCTAssertEqual(PlaybackRates.label(0.75), "0,75x")
+        XCTAssertEqual(PlaybackRates.label(1.5), "1,5x")
+        XCTAssertEqual(PlaybackRates.label(2), "2x")
+    }
+
+    func testPlaylistItemsKeepTheSessionRate() {
+        let (mac, _) = pair()
+        mac.c.setDefaultRate(1.25)
+        mac.player.playlists = ["PLtestlist123": ["aaaaaaaaaaa", "bbbbbbbbbbb"]]
+        mac.c.submitLink("https://www.youtube.com/playlist?list=PLtestlist123")
+        scheduler.runCurrent()
+        mac.c.confirmStart()
+        scheduler.runCurrent()
+        play(mac, 2)
+        mac.player.playbackRate = 1 // a fresh video would start at 1x without the bridge
+        mac.player.end()
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.ui.currentIndex, 1)
+        XCTAssertEqual(mac.player.playbackRate, 1.25)
+        XCTAssertEqual(mac.ui.playback?.rate, 1.25)
+    }
+
+    func testFramesReachTheOtherDevice() {
+        broker.keepsRetained = false
+        let (mac, phone) = pair()
+        var frames: [FrameDoc] = []
+        phone.c.onFrame = { frames.append($0) }
+        mac.c.onFrame = { _ in XCTFail("own frame delivered back") }
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+
+        let jpeg = Data([0xFF, 0xD8, 1, 2, 3])
+        XCTAssertFalse(mac.c.publishFrame(jpeg: jpeg, videoId: "zzzzzzzzzzz", position: 5), "not the current item")
+        XCTAssertTrue(mac.c.publishFrame(jpeg: jpeg, videoId: "abcdefghijk", position: 5))
+        scheduler.runCurrent()
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames.first?.sessionId, mac.ui.session?.id)
+        XCTAssertEqual(frames.first?.videoId, "abcdefghijk")
+        XCTAssertEqual(frames.first?.position, 5)
+        XCTAssertEqual(frames.first?.deviceName, "MacBook")
+        XCTAssertEqual(frames.first?.jpegData, jpeg)
+
+        // A device that comes back online gets the frame again, even from a broker without retained messages.
+        phone.c.onBackground()
+        scheduler.runCurrent()
+        scheduler.advance(ms: 1000)
+        phone.c.onForeground()
+        settle()
+        XCTAssertEqual(frames.count, 2)
+    }
+
+    func testResumeWaitsForTheLatestState() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 5)
+        phone.c.onBackground()
+        scheduler.runCurrent()
+        play(mac, 55)
+        mac.c.togglePlay() // pause at 60 s
+        scheduler.runCurrent()
+        XCTAssertEqual(mac.ui.playback?.playing, false)
+
+        // Widget tap: the app comes to the foreground and asks to continue right away.
+        phone.player.log.removeAll()
+        phone.c.requestResume()
+        XCTAssertFalse(phone.player.log.contains { $0.hasPrefix("load") }, "must wait for the shared state")
+        phone.c.onForeground()
+        scheduler.runCurrent()
+        XCTAssertEqual(phone.player.log.first { $0.hasPrefix("load") }, "load abcdefghijk 60")
+        XCTAssertEqual(phone.ui.playback?.device, phone.c.deviceId)
+        XCTAssertEqual(phone.ui.playback?.playing, true)
+        XCTAssertEqual(mac.ui.playback?.device, phone.c.deviceId)
+    }
+
+    func testResumeFallsBackToLocalStateWhenOffline() {
+        let (mac, phone) = pair()
+        startVideo(mac, "https://youtu.be/abcdefghijk")
+        play(mac, 20)
+        mac.c.togglePlay()
+        scheduler.runCurrent()
+        phone.c.onBackground()
+        scheduler.runCurrent()
+
+        broker.retained.removeAll()
+        broker.hold = true // nothing gets through
+        phone.player.log.removeAll()
+        phone.c.requestResume()
+        phone.c.onForeground()
+        scheduler.runCurrent()
+        XCTAssertFalse(phone.player.log.contains { $0.hasPrefix("load") })
+        scheduler.advance(ms: Int64(Timing.resumeWait * 1000) + 10)
+        XCTAssertEqual(phone.player.log.first { $0.hasPrefix("load") }, "load abcdefghijk 20")
+    }
+
+    func testResumeWithoutSessionShowsNotice() {
+        let (_, phone) = pair()
+        phone.c.requestResume()
+        scheduler.advance(ms: Int64(Timing.resumeWait * 1000) + 10)
+        XCTAssertEqual(phone.ui.notice?.text, "Devam edilecek aktif oturum yok.")
+        XCTAssertFalse(phone.player.log.contains { $0.hasPrefix("load") })
+    }
 }
 
 /// Small deterministic generator for reproducible random tests.

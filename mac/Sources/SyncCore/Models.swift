@@ -144,6 +144,73 @@ public struct PresenceDoc: Codable, Equatable {
     }
 }
 
+/// A still of the scene a device is playing (JPEG, base64), published retained on
+/// `<base>/frame/<device>`. The Android widget shows it as "where you left off".
+public struct FrameDoc: Codable, Equatable {
+    public var v: Int
+    public var sessionId: String
+    public var videoId: String
+    public var index: Int
+    public var position: Double
+    public var at: Int64
+    public var device: String
+    public var deviceName: String
+    public var jpeg: String
+
+    public init(v: Int = 1, sessionId: String = "", videoId: String = "", index: Int = 0, position: Double = 0, at: Int64 = 0,
+                device: String = "", deviceName: String = "", jpeg: String = "") {
+        self.v = v
+        self.sessionId = sessionId
+        self.videoId = videoId
+        self.index = index
+        self.position = position
+        self.at = at
+        self.device = device
+        self.deviceName = deviceName
+        self.jpeg = jpeg
+    }
+
+    enum CodingKeys: String, CodingKey { case v, sessionId, videoId, index, position, at, device, deviceName, jpeg }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 1
+        sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        videoId = try c.decodeIfPresent(String.self, forKey: .videoId) ?? ""
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        position = try c.decodeIfPresent(Double.self, forKey: .position) ?? 0
+        at = try c.decodeIfPresent(Int64.self, forKey: .at) ?? 0
+        device = try c.decodeIfPresent(String.self, forKey: .device) ?? ""
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        jpeg = try c.decodeIfPresent(String.self, forKey: .jpeg) ?? ""
+    }
+
+    public var jpegData: Data? {
+        guard let d = Data(base64Encoded: jpeg), !d.isEmpty else { return nil }
+        return d
+    }
+}
+
+/// Playback speeds offered by the YouTube player.
+public enum PlaybackRates {
+    public static let all: [Double] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    /// The closest supported speed.
+    public static func normalize(_ rate: Double) -> Double {
+        guard rate.isFinite else { return 1 }
+        return all.min(by: { abs($0 - rate) < abs($1 - rate) }) ?? 1
+    }
+
+    /// "1x", "1,25x" (Turkish decimal comma).
+    public static func label(_ rate: Double) -> String {
+        let r = normalize(rate)
+        if r == r.rounded() { return "\(Int(r))x" }
+        var text = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), r)
+        while text.hasSuffix("0") { text.removeLast() }
+        return text.replacingOccurrences(of: ".", with: ",") + "x"
+    }
+}
+
 public struct HistoryEntry: Codable, Equatable, Identifiable {
     public var sessionId: String
     public var title: String
@@ -166,6 +233,8 @@ public enum Timing {
     /// Revision step of a commit that moves playback to this device. It outranks the
     /// few commits (heartbeat, seek, ...) the previous owner may still have on the wire.
     public static let takeoverRevJump: Int64 = 10
+    /// A resume request waits at most this long (seconds) for the latest shared state.
+    public static let resumeWait: Double = 5.0
 }
 
 public enum ProtocolJSON {

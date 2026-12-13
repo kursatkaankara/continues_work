@@ -109,17 +109,19 @@ class FakePlayer(private val scope: CoroutineScope) : PlayerPort {
         scope.launch { coordinator.onPlayerState(s, id, t, d, r) }
     }
 
-    override fun cue(videoId: String, start: Double) {
+    override fun cue(videoId: String, start: Double, rate: Double) {
         log += "cue $videoId ${start.toInt()}"
         this.videoId = videoId
         time = start
+        playbackRate = rate
         emit(PlayerState.CUED)
     }
 
-    override fun load(videoId: String, start: Double) {
+    override fun load(videoId: String, start: Double, rate: Double) {
         log += "load $videoId ${start.toInt()}"
         this.videoId = videoId
         time = start
+        playbackRate = rate
         emit(PlayerState.BUFFERING)
         emit(PlayerState.PLAYING)
     }

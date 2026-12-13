@@ -8,6 +8,8 @@ Mac'te izlediğin YouTube videosuna telefonda kaldığın saniyeden devam etmeni
   - Oynatma listesi seçtiysen liste bitene kadar başka video açılamaz.
   - Kilit eşleşmiş tüm cihazlarda aynı anda geçerlidir.
 - **Kesintisiz geçiş.** Bir cihazda oynatmaya başlayınca diğeri kendini duraklatır. Diğer cihazda **Burada devam et** ile aynı saniyeden devam edersin.
+- **Varsayılan hız.** Her cihazda Ayarlar'dan bir varsayılan oynatma hızı seçilir (ör. 1,5x). Yeni başlattığın video doğrudan o hızla oynar.
+- **Ana ekran widget'ı (Android).** Kaldığın sahnenin resmini, videonun adını ve konumunu gösterir. Dokununca video telefonda kaldığı yerden hemen başlar.
 - **Uçtan uca şifreli.** Cihazlar arasındaki tüm veri AES-256-GCM ile şifrelenir. Anahtar yalnızca eşleştirme kodunda bulunur. Hesap ve sunucu kurulumu gerekmez.
 
 ## İndirme
@@ -55,6 +57,16 @@ Sonraki sürümler aynı anahtarla imzalandığı için eskisinin üzerine kurul
    - Liste ekranı yalnızca bilgi içindir. Sadece önceki ve sonraki videoya geçilebilir.
    - Oynatılamayan (gömülmesi kapalı) bir video **Atla** ile geçilebilir.
 5. **Acil çıkış.** **Oturumu zorla bitir…** seçeneği vardır ve `bitir` yazmanı ister. Bilerek zahmetli tutuldu.
+6. **Varsayılan hız.**
+   - Mac: **Ayarlar → Oynatma → Varsayılan hız**. Android: **Ayarlar → Varsayılan oynatma hızı**.
+   - Ayar her cihazda ayrı saklanır ve o cihazda başlattığın yeni oturumlar bu hızla başlar.
+   - Oturum başladıktan sonra hız oturumla birlikte taşınır. Diğer cihazda devam edince ve listedeki sonraki videolarda aynı hız korunur.
+   - Hızı izlerken YouTube oynatıcısının ⚙ menüsünden değiştirebilirsin. 1x dışındaki hız oynatıcının altında gösterilir.
+7. **Android widget'ı ("Kaldığın yer").**
+   - Telefonda **Ayarlar → Ana ekrana ekle**'ye bas. Ya da ana ekranda boş bir yere uzun bas → **Widget'lar → Continue Watch**.
+   - Widget kaldığın sahnenin resmini gösterir. Mac'te izlerken Mac 20 sn'de bir sahnenin küçük bir görüntüsünü (şifreli) gönderir. Telefonda izlerken telefon kendi görüntüsünü alır. Sahne görüntüsü yoksa videonun YouTube küçük resmi kullanılır.
+   - Widget'a dokununca uygulama açılır, en güncel konumu alır ve videoyu bu telefonda kaldığı saniyeden başlatır.
+   - Uygulama kapalıyken widget, Android'in izin verdiği sıklıkta (yaklaşık 15 dakikada bir) arka planda güncellenir. Uygulamayı açıp kapatınca hemen güncellenir. Dokunduğunda her zaman en güncel konumdan devam eder.
 
 Oturum sürerken:
 
@@ -77,6 +89,7 @@ Oturum sürerken:
   - Son durum "retained" mesaj olarak saklanır. Ayrıca bir cihaz çevrimiçi olduğunda diğeri durumu ona yeniden gönderir. Böylece sonradan açılan cihaz, sunucu saklı mesajı iletmese bile kaldığı yeri hemen öğrenir.
   - Sunucular yalnızca şifreli baytları görür. Konu adı, koddan türetilmiş anlamsız bir değerdir.
   - Sunucu listesi Ayarlar'dan değiştirilebilir. Kendi mosquitto sunucunu da kullanabilirsin.
+- **Sahne görüntüsü.** Oynatıcının görüntüsü alınır, siyah bantlar kırpılır ve en çok 640 piksel genişliğinde bir JPEG olarak aynı şifreli kanaldan gönderilir. Karanlık veya boş kareler (yükleniyor, reklam arası) atlanır.
 - **Çakışma çözümü.** Lamport saatli tek bir durum belgesi kullanılır. İzlenen videolar birleştirilir. Biten oturum yeniden açılmaz. "Burada devam et" ile oynatmayı devralan cihaz, karşı cihazın aynı anda gönderdiği ilerleme bilgisine karşı kazanır.
 
 Ayrıntılı protokol: [`protocol/PROTOCOL.md`](protocol/PROTOCOL.md).

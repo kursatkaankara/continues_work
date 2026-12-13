@@ -9,6 +9,7 @@ final class AppModel {
 
     let player: WebPlayer
     let coordinator: Coordinator
+    let frameSharer: FrameSharer
 
     private init() {
         player = WebPlayer(origin: AppModel.origin)
@@ -22,6 +23,7 @@ final class AppModel {
             defaultDeviceName: Host.current().localizedName ?? "Mac"
         )
         player.coordinator = coordinator
+        frameSharer = FrameSharer(webView: player.webView, coordinator: coordinator)
     }
 }
 
@@ -38,8 +40,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observers.append(ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
             model.coordinator.pauseLocalAndPublish()
         })
+        let env = ProcessInfo.processInfo.environment
+        // CI self-test of the frame capture with a local video file.
+        if let video = env["CW_SELFTEST_VIDEO"] {
+            let out = env["CW_SELFTEST_OUT"] ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("cw-frame.jpg")
+            do {
+                try model.player.loadSelfTest(video: URL(fileURLWithPath: video))
+            } catch {
+                NSLog("frame selftest: setup failed: %@", String(describing: error))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                FrameCapture.capture(model.player.webView) { o in
+                    if let d = o.jpeg { try? d.write(to: URL(fileURLWithPath: out)) }
+                    NSLog("frame selftest: snapshot %dx%d, jpeg %d bytes, analysis %@",
+                          Int(o.pixelSize.width), Int(o.pixelSize.height), o.jpeg?.count ?? -1, String(describing: o.analysis))
+                }
+            }
+        }
         // CI smoke test hook: start a session automatically.
-        if let link = ProcessInfo.processInfo.environment["CW_AUTOTEST_LINK"] {
+        if let link = env["CW_AUTOTEST_LINK"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 model.coordinator.submitLink(link)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { model.coordinator.confirmStart() }

@@ -2,6 +2,7 @@ package io.github.kursatkaankara.continuewatch.core
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.math.abs
 import kotlin.math.min
 
 /** Shared JSON configuration (see protocol/PROTOCOL.md). */
@@ -67,6 +68,44 @@ data class PresenceDoc(
     val at: Long = 0,
 )
 
+/**
+ * A still of the scene a device is playing (JPEG, base64), published retained on
+ * `<base>/frame/<device>`. The Android widget shows it as "where you left off".
+ */
+@Serializable
+data class FrameDoc(
+    val v: Int = 1,
+    val sessionId: String = "",
+    val videoId: String = "",
+    val index: Int = 0,
+    val position: Double = 0.0,
+    val at: Long = 0,
+    val device: String = "",
+    val deviceName: String = "",
+    val jpeg: String = "",
+) {
+    fun jpegBytes(): ByteArray? = try {
+        java.util.Base64.getDecoder().decode(jpeg).takeIf { it.isNotEmpty() }
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+}
+
+/** Playback speeds offered by the YouTube player. */
+object PlaybackRates {
+    val ALL: List<Double> = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
+
+    /** The closest supported speed. */
+    fun normalize(rate: Double): Double = if (rate.isFinite()) ALL.minBy { abs(it - rate) } else 1.0
+
+    /** "1x", "1,25x" (Turkish decimal comma). */
+    fun label(rate: Double): String {
+        val r = normalize(rate)
+        val text = if (r == Math.floor(r)) r.toLong().toString() else r.toString().trimEnd('0').replace('.', ',')
+        return text + "x"
+    }
+}
+
 @Serializable
 data class HistoryEntry(
     val sessionId: String,
@@ -98,6 +137,8 @@ object Timing {
      * few commits (heartbeat, seek, ...) the previous owner may still have on the wire.
      */
     const val TAKEOVER_REV_JUMP = 10L
+    /** A resume request (widget) waits at most this long for the latest shared state. */
+    const val RESUME_WAIT_MS = 5_000L
 }
 
 /** Ordering of state documents: (rev, origin). */

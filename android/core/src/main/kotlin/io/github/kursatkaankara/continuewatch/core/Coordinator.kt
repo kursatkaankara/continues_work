@@ -13,14 +13,17 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
 /** The embedded YouTube player, driven by the coordinator. */
 interface PlayerPort {
-    fun cue(videoId: String, start: Double)
-    fun load(videoId: String, start: Double)
+    /** Shows [videoId] at [start] without playing; [rate] applies once it plays. */
+    fun cue(videoId: String, start: Double, rate: Double)
+    /** Plays [videoId] from [start] at [rate]. */
+    fun load(videoId: String, start: Double, rate: Double)
     fun play()
     fun pause()
     fun seek(seconds: Double)
@@ -80,6 +83,8 @@ data class UiState(
     val playerError: PlayerError?,
     val notice: Notice?,
     val history: List<HistoryEntry>,
+    /** Speed new sessions started on this device play at. */
+    val defaultRate: Double = 1.0,
 ) {
     val paired: Boolean get() = pairingCode != null
     /** True when another device owns the playback of the active session. */
@@ -125,6 +130,14 @@ class Coordinator(
         private const val K_CLOCK = "clock"
         private const val K_HISTORY = "history"
         private const val K_TITLES = "titles"
+        private const val K_DEFAULT_RATE = "defaultRate"
+
+        /** Store key of this device's id, read by the Android widget. */
+        const val KEY_DEVICE_ID = K_DEVICE_ID
+        /** Store key of the shared state document (JSON), read by the Android widget. */
+        const val KEY_STATE = K_STATE
+        /** Store key of the video title cache (JSON object), read by the Android widget. */
+        const val KEY_TITLES = K_TITLES
     }
 
     val deviceId: String
@@ -132,6 +145,7 @@ class Coordinator(
     private var code: String? = null
     private var crypto: ChannelCrypto? = null
     private var brokers: List<String> = DEFAULT_BROKERS
+    private var defaultRate = 1.0
 
     private var transport: Transport? = null
     private var transportEpoch = 0
@@ -163,6 +177,15 @@ class Coordinator(
     private var resolveReq = 0
     private var resolvingLink: YouTubeLink? = null
     private var republishJob: Job? = null
+    private var republishFrame = false
+    private var resumeRequested = false
+    private var resumeJob: Job? = null
+
+    /** Latest scene frame this device published; re-sent when a peer comes online. */
+    private var ownFrame: FrameDoc? = null
+
+    /** Called (on the coordinator's thread) with scene frames other devices publish. */
+    var onFrame: ((FrameDoc) -> Unit)? = null
 
     init {
         deviceId = store.get(K_DEVICE_ID) ?: "$platform-${randomHex(6)}".also { store.put(K_DEVICE_ID, it) }
@@ -171,6 +194,7 @@ class Coordinator(
         crypto = code?.let { ChannelCrypto(it) }
         brokers = store.get(K_BROKERS)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null } ?: DEFAULT_BROKERS
         clock = store.get(K_CLOCK)?.toLongOrNull() ?: 0L
+        defaultRate = store.get(K_DEFAULT_RATE)?.toDoubleOrNull()?.let { PlaybackRates.normalize(it) } ?: 1.0
         local = store.get(K_STATE)?.let { decodeOrNull(StateDoc.serializer(), it) }
         history = store.get(K_HISTORY)?.let { decodeOrNull(ListSerializer(HistoryEntry.serializer()), it) } ?: emptyList()
         store.get(K_TITLES)?.let { decodeOrNull(MapSerializer(String.serializer(), String.serializer()), it) }?.let { titles.putAll(it) }
@@ -204,6 +228,7 @@ class Coordinator(
     }
 
     fun onBackground() {
+        cancelResume()
         pauseLocalAndPublish()
         wantConnected = false
         disconnect()
@@ -250,6 +275,15 @@ class Coordinator(
         deviceName = n
         store.put(K_DEVICE_NAME, n)
         reconnect()
+    }
+
+    /** Speed that sessions started on this device begin with. */
+    fun setDefaultRate(rate: Double) {
+        val r = PlaybackRates.normalize(rate)
+        if (r == defaultRate) return
+        defaultRate = r
+        store.put(K_DEFAULT_RATE, r.toString())
+        emit()
     }
 
     fun setBrokers(list: List<String>) {
@@ -342,6 +376,12 @@ class Coordinator(
             sub == "state" -> {
                 stateSeenOnLink += linkId
                 decodeOrNull(StateDoc.serializer(), text)?.let { applyIncoming(it) }
+                if (resumeRequested) finishResume()
+            }
+            sub.startsWith("frame/") -> {
+                val f = decodeOrNull(FrameDoc.serializer(), text) ?: return
+                if (f.device == deviceId || f.jpeg.isEmpty()) return
+                onFrame?.invoke(f)
             }
             sub.startsWith("presence/") -> {
                 val p = decodeOrNull(PresenceDoc.serializer(), text) ?: return
@@ -351,7 +391,7 @@ class Coordinator(
                     peers[p.device] = p
                     // A peer (re)connected: send it our state live, retained delivery is not
                     // reliable on every public broker.
-                    if (p.online && (prev == null || p.at > prev.at) && local != null) scheduleRepublish()
+                    if (p.online && (prev == null || p.at > prev.at) && local != null) scheduleRepublish(withFrame = true)
                     emit()
                 }
             }
@@ -364,15 +404,28 @@ class Coordinator(
         transport?.publish("${c.topicBase}/state", c.seal(encode(StateDoc.serializer(), doc)), retain = true, linkId = linkId)
     }
 
-    private fun scheduleRepublish() {
+    private fun scheduleRepublish(withFrame: Boolean = false) {
+        if (withFrame) republishFrame = true
         if (republishJob?.isActive == true) return
         republishJob = scope.launch {
             delay(Timing.REPUBLISH_DEBOUNCE_MS)
             local?.let { publishDoc(it, null) }
+            if (republishFrame) {
+                republishFrame = false
+                ownFrame?.takeIf { it.sessionId == active()?.id }?.let { publishFrameDoc(it) }
+            }
         }
     }
 
+    private fun publishFrameDoc(f: FrameDoc) {
+        val c = crypto ?: return
+        if (!running) return
+        transport?.publish(frameTopic(c), c.seal(encode(FrameDoc.serializer(), f)), retain = true, linkId = null)
+    }
+
     private fun presenceTopic(c: ChannelCrypto) = "${c.topicBase}/presence/$deviceId"
+
+    private fun frameTopic(c: ChannelCrypto) = "${c.topicBase}/frame/$deviceId"
 
     private fun presence(online: Boolean) = PresenceDoc(deviceId, deviceName, platform, online, now())
 
@@ -599,11 +652,11 @@ class Coordinator(
         )
         playerError = null
         val videoId = p.items[p.startIndex]
-        player.load(videoId, p.startSeconds)
+        player.load(videoId, p.startSeconds, defaultRate)
         loadedVideo = videoId
         lastTime = p.startSeconds
         lastDuration = 0.0
-        commit(session, myPlayback(p.startIndex, p.startSeconds, 0.0, true, 1.0))
+        commit(session, myPlayback(p.startIndex, p.startSeconds, 0.0, true, defaultRate))
         positionedRev = local?.rev ?: 0
         requestTitles(session)
     }
@@ -619,10 +672,69 @@ class Coordinator(
             estimatePosition(pb, now())
         }
         playerError = null
-        player.load(target, pos)
+        player.load(target, pos, pb.rate)
         loadedVideo = target
         positionedRev = local?.rev ?: 0
         emit()
+    }
+
+    /**
+     * "Continue here" as soon as the latest shared state is known: the app may just have
+     * been opened from the widget and still be connecting. Falls back to the state at hand
+     * after [Timing.RESUME_WAIT_MS].
+     */
+    fun requestResume() {
+        if (localPlaying) return
+        resumeRequested = true
+        resumeJob?.cancel()
+        if (running && stateSeenOnLink.isNotEmpty()) {
+            finishResume()
+            return
+        }
+        resumeJob = scope.launch {
+            delay(Timing.RESUME_WAIT_MS)
+            resumeJob = null
+            finishResume()
+        }
+    }
+
+    private fun finishResume() {
+        if (!resumeRequested) return
+        cancelResume()
+        if (active() == null) {
+            notify("Devam edilecek aktif oturum yok.")
+            return
+        }
+        if (!localPlaying) continueHere()
+    }
+
+    private fun cancelResume() {
+        resumeRequested = false
+        resumeJob?.cancel()
+        resumeJob = null
+    }
+
+    /**
+     * Shares a still of the current scene so the other devices (the Android widget) can
+     * show where playback is. Only frames of the active session's current item are sent.
+     */
+    fun publishFrame(jpeg: ByteArray, videoId: String, position: Double): Boolean {
+        val s = active() ?: return false
+        val pb = local?.playback ?: return false
+        if (jpeg.isEmpty() || s.items.getOrNull(pb.index) != videoId) return false
+        val frame = FrameDoc(
+            sessionId = s.id,
+            videoId = videoId,
+            index = pb.index,
+            position = position,
+            at = now(),
+            device = deviceId,
+            deviceName = deviceName,
+            jpeg = Base64.getEncoder().encodeToString(jpeg),
+        )
+        ownFrame = frame
+        publishFrameDoc(frame)
+        return true
     }
 
     fun togglePlay() {
@@ -676,11 +788,12 @@ class Coordinator(
     private fun goTo(s: SessionDoc, index: Int) {
         playerError = null
         val videoId = s.items[index]
-        player.load(videoId, 0.0)
+        val rate = local?.playback?.rate ?: defaultRate
+        player.load(videoId, 0.0, rate)
         loadedVideo = videoId
         lastTime = 0.0
         lastDuration = 0.0
-        commit(s, myPlayback(index, 0.0, 0.0, true, local?.playback?.rate ?: 1.0))
+        commit(s, myPlayback(index, 0.0, 0.0, true, rate))
         positionedRev = local?.rev ?: 0
     }
 
@@ -854,11 +967,12 @@ class Coordinator(
     private fun enforce(expected: String) {
         notify("🔒 Odak modu: bu oturumda başka video açılamaz.")
         val pb = local?.playback
+        val rate = pb?.rate ?: defaultRate
         if (pb != null && pb.device == deviceId && localPlaying) {
-            player.load(expected, lastTime)
+            player.load(expected, lastTime, rate)
         } else {
             val pos = if (pb == null) 0.0 else if (pb.device == deviceId) pb.position else estimatePosition(pb, now())
-            player.cue(expected, pos)
+            player.cue(expected, pos, rate)
             localPlaying = false
         }
         loadedVideo = expected
@@ -875,7 +989,7 @@ class Coordinator(
     }
 
     private fun cueAt(videoId: String, position: Double) {
-        player.cue(videoId, position)
+        player.cue(videoId, position, local?.playback?.rate ?: defaultRate)
         loadedVideo = videoId
         lastTime = position
         positionedRev = local?.rev ?: 0
@@ -957,6 +1071,7 @@ class Coordinator(
             playerError = playerError,
             notice = notice,
             history = history,
+            defaultRate = defaultRate,
         )
     }
 

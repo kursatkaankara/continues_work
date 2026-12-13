@@ -70,6 +70,13 @@ jobs:
       - name: Build APK
         run: ./gradlew --no-daemon :app:assembleRelease
 
+      # Debug build: same key, adds the frame capture self-test the emulator job runs.
+      - name: Build debug APK (CI self-test only)
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug
+          mkdir -p ../out-debug
+          cp app/build/outputs/apk/debug/app-debug.apk ../out-debug/ContinueWatch-android-debug.apk
+
       - name: Collect APK
         run: |
           mkdir -p ../out
@@ -80,6 +87,12 @@ jobs:
         with:
           name: android-apk
           path: out/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-debug
+          path: out-debug/*.apk
           if-no-files-found: error
 
       - name: Public broker check (informational)
@@ -158,6 +171,11 @@ jobs:
           name: android-apk
           path: apk
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk-debug
+          path: apk-debug
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -174,7 +192,7 @@ jobs:
           cores: 4
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-save
-          script: bash ci/android-smoke.sh "$(ls apk/*.apk | head -n 1)" smoke-android
+          script: bash ci/android-smoke.sh "$(ls apk/*.apk | head -n 1)" smoke-android "" "$(ls apk-debug/*.apk | head -n 1)"
 
       - uses: actions/upload-artifact@v4
         if: always()

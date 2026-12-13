@@ -2,4 +2,12 @@
 <resources>
     <string name="app_name">Continue Watch</string>
     <string name="share_label">Continue Watch ile izle</string>
+    <string name="widget_name">Kaldığın yer</string>
+    <string name="widget_description">Kaldığın sahneyi gösterir; dokununca izlemeye bu telefonda devam edersin.</string>
+    <string name="widget_empty_title">Aktif oturum yok</string>
+    <string name="widget_empty_text">Mac\'te ya da telefonda bir video başlat</string>
+    <string name="widget_this_phone">Bu telefon</string>
+    <string name="widget_other_device">Diğer cihaz</string>
+    <string name="widget_image_description">Videoda kaldığın sahne</string>
+    <string name="widget_continue">İzlemeye devam et</string>
 </resources>

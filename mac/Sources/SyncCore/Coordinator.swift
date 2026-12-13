@@ -50,6 +50,8 @@ public struct UiState: Equatable {
     public var playerError: PlayerError?
     public var notice: Notice?
     public var history: [HistoryEntry]
+    /// Speed new sessions started on this device play at.
+    public var defaultRate: Double = 1
 
     public var paired: Bool { pairingCode != nil }
     /// True when another device owns the playback of the active session.
@@ -84,6 +86,7 @@ public final class Coordinator: ObservableObject {
     private enum K {
         static let deviceId = "deviceId", deviceName = "deviceName", code = "code", brokers = "brokers"
         static let state = "state", clock = "clock", history = "history", titles = "titles"
+        static let defaultRate = "defaultRate"
     }
 
     @Published public private(set) var state: UiState
@@ -93,6 +96,7 @@ public final class Coordinator: ObservableObject {
     private var code: String?
     private var crypto: ChannelCrypto?
     private var brokers: [String]
+    private var defaultRate: Double = 1
 
     private let store: KeyValueStore
     private let player: PlayerPort
@@ -134,6 +138,15 @@ public final class Coordinator: ObservableObject {
     private var resolveReq = 0
     private var resolvingLink: YouTubeLink?
     private var republishPending = false
+    private var republishFrame = false
+    private var resumeRequested = false
+    private var resumeTimer: Cancellable?
+
+    /// Latest scene frame this device published; re-sent when a peer comes online.
+    private var ownFrame: FrameDoc?
+
+    /// Called (on the scheduler's thread) with scene frames other devices publish.
+    public var onFrame: ((FrameDoc) -> Void)?
 
     public init(store: KeyValueStore, player: PlayerPort, titleFetcher: TitleFetcher,
                 transportFactory: @escaping ([String]) -> Transport, scheduler: Scheduler,
@@ -159,6 +172,7 @@ public final class Coordinator: ObservableObject {
         let storedBrokers = store.get(K.brokers)?.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } ?? []
         brokers = storedBrokers.isEmpty ? Coordinator.defaultBrokers : storedBrokers
         clock = Int64(store.get(K.clock) ?? "") ?? 0
+        if let r = store.get(K.defaultRate).flatMap({ Double($0) }) { defaultRate = PlaybackRates.normalize(r) }
         local = store.get(K.state).flatMap { ProtocolJSON.decode(StateDoc.self, Data($0.utf8)) }
         history = store.get(K.history).flatMap { ProtocolJSON.decode([HistoryEntry].self, Data($0.utf8)) } ?? []
         if let t = store.get(K.titles).flatMap({ ProtocolJSON.decode([String: String].self, Data($0.utf8)) }) {
@@ -195,6 +209,7 @@ public final class Coordinator: ObservableObject {
     }
 
     public func onBackground() {
+        cancelResume()
         pauseLocalAndPublish()
         wantConnected = false
         disconnect()
@@ -242,6 +257,15 @@ public final class Coordinator: ObservableObject {
         store.put(K.deviceName, n)
         disconnect()
         if wantConnected { connect() }
+        emit()
+    }
+
+    /// Speed that sessions started on this device begin with.
+    public func setDefaultRate(_ rate: Double) {
+        let r = PlaybackRates.normalize(rate)
+        guard r != defaultRate else { return }
+        defaultRate = r
+        store.put(K.defaultRate, String(r))
         emit()
     }
 
@@ -356,6 +380,10 @@ public final class Coordinator: ObservableObject {
         if sub == "state" {
             stateSeenOnLink.insert(linkId)
             if let doc = ProtocolJSON.decode(StateDoc.self, plain) { applyIncoming(doc) }
+            if resumeRequested { finishResume() }
+        } else if sub.hasPrefix("frame/") {
+            guard let f = ProtocolJSON.decode(FrameDoc.self, plain), f.device != deviceId, !f.jpeg.isEmpty else { return }
+            onFrame?(f)
         } else if sub.hasPrefix("presence/") {
             guard let p = ProtocolJSON.decode(PresenceDoc.self, plain), p.device != deviceId else { return }
             let prev = peers[p.device]
@@ -363,7 +391,7 @@ public final class Coordinator: ObservableObject {
             peers[p.device] = p
             // A peer (re)connected: send it our state live, retained delivery is not
             // reliable on every public broker.
-            if p.online, prev == nil || p.at > prev!.at, local != nil { scheduleRepublish() }
+            if p.online, prev == nil || p.at > prev!.at, local != nil { scheduleRepublish(withFrame: true) }
             emit()
         }
     }
@@ -373,17 +401,29 @@ public final class Coordinator: ObservableObject {
         transport?.publish(topic: "\(c.topicBase)/state", payload: c.seal(ProtocolJSON.encode(doc)), retain: true, linkId: linkId)
     }
 
-    private func scheduleRepublish() {
+    private func scheduleRepublish(withFrame: Bool = false) {
+        if withFrame { republishFrame = true }
         if republishPending { return }
         republishPending = true
         scheduler.after(Timing.republishDebounce) { [weak self] in
             guard let self = self else { return }
             self.republishPending = false
             if let doc = self.local { self.publishDoc(doc, linkId: nil) }
+            if self.republishFrame {
+                self.republishFrame = false
+                if let f = self.ownFrame, f.sessionId == self.active()?.id { self.publishFrameDoc(f) }
+            }
         }
     }
 
+    private func publishFrameDoc(_ f: FrameDoc) {
+        guard let c = crypto, running else { return }
+        transport?.publish(topic: frameTopic(c), payload: c.seal(ProtocolJSON.encode(f)), retain: true, linkId: nil)
+    }
+
     private func presenceTopic(_ c: ChannelCrypto) -> String { "\(c.topicBase)/presence/\(deviceId)" }
+
+    private func frameTopic(_ c: ChannelCrypto) -> String { "\(c.topicBase)/frame/\(deviceId)" }
 
     private func presence(_ online: Bool) -> PresenceDoc {
         PresenceDoc(device: deviceId, name: deviceName, platform: platform, online: online, at: scheduler.nowMillis)
@@ -597,11 +637,11 @@ public final class Coordinator: ObservableObject {
                                  items: p.items, watched: [], status: SessionStatus.active, createdAt: scheduler.nowMillis)
         playerError = nil
         let videoId = p.items[p.startIndex]
-        player.load(videoId, start: p.startSeconds)
+        player.load(videoId, start: p.startSeconds, rate: defaultRate)
         loadedVideo = videoId
         lastTime = p.startSeconds
         lastDuration = 0
-        commit(session, myPlayback(p.startIndex, p.startSeconds, 0, true, 1))
+        commit(session, myPlayback(p.startIndex, p.startSeconds, 0, true, defaultRate))
         positionedRev = local?.rev ?? 0
         requestTitles(session)
     }
@@ -616,10 +656,54 @@ public final class Coordinator: ObservableObject {
             pos = estimatePosition(pb, now: scheduler.nowMillis)
         }
         playerError = nil
-        player.load(target, start: pos)
+        player.load(target, start: pos, rate: pb.rate)
         loadedVideo = target
         positionedRev = local?.rev ?? 0
         emit()
+    }
+
+    /// "Continue here" as soon as the latest shared state is known (the app may still be
+    /// connecting). Falls back to the state at hand after `Timing.resumeWait`.
+    public func requestResume() {
+        guard !localPlaying else { return }
+        resumeRequested = true
+        resumeTimer?.cancel()
+        if running && !stateSeenOnLink.isEmpty {
+            finishResume()
+            return
+        }
+        resumeTimer = scheduler.after(Timing.resumeWait) { [weak self] in
+            self?.resumeTimer = nil
+            self?.finishResume()
+        }
+    }
+
+    private func finishResume() {
+        guard resumeRequested else { return }
+        cancelResume()
+        guard active() != nil else {
+            notify("Devam edilecek aktif oturum yok.")
+            return
+        }
+        if !localPlaying { continueHere() }
+    }
+
+    private func cancelResume() {
+        resumeRequested = false
+        resumeTimer?.cancel()
+        resumeTimer = nil
+    }
+
+    /// Shares a still of the current scene so the other devices (the Android widget) can
+    /// show where playback is. Only frames of the active session's current item are sent.
+    @discardableResult
+    public func publishFrame(jpeg: Data, videoId: String, position: Double) -> Bool {
+        guard let s = active(), let pb = local?.playback, !jpeg.isEmpty, item(s, pb.index) == videoId else { return false }
+        let frame = FrameDoc(sessionId: s.id, videoId: videoId, index: pb.index, position: position, at: scheduler.nowMillis,
+                             device: deviceId, deviceName: deviceName, jpeg: jpeg.base64EncodedString())
+        ownFrame = frame
+        publishFrameDoc(frame)
+        return true
     }
 
     public func togglePlay() {
@@ -668,11 +752,12 @@ public final class Coordinator: ObservableObject {
     private func goTo(_ s: SessionDoc, _ index: Int) {
         playerError = nil
         let videoId = s.items[index]
-        player.load(videoId, start: 0)
+        let rate = local?.playback?.rate ?? defaultRate
+        player.load(videoId, start: 0, rate: rate)
         loadedVideo = videoId
         lastTime = 0
         lastDuration = 0
-        commit(s, myPlayback(index, 0, 0, true, local?.playback?.rate ?? 1))
+        commit(s, myPlayback(index, 0, 0, true, rate))
         positionedRev = local?.rev ?? 0
     }
 
@@ -835,8 +920,9 @@ public final class Coordinator: ObservableObject {
     private func enforce(_ expected: String) {
         notify("🔒 Odak modu: bu oturumda başka video açılamaz.")
         let pb = local?.playback
+        let rate = pb?.rate ?? defaultRate
         if let pb = pb, pb.device == deviceId, localPlaying {
-            player.load(expected, start: lastTime)
+            player.load(expected, start: lastTime, rate: rate)
         } else {
             let pos: Double
             if let pb = pb {
@@ -844,7 +930,7 @@ public final class Coordinator: ObservableObject {
             } else {
                 pos = 0
             }
-            player.cue(expected, start: pos)
+            player.cue(expected, start: pos, rate: rate)
             localPlaying = false
         }
         loadedVideo = expected
@@ -858,7 +944,7 @@ public final class Coordinator: ObservableObject {
     }
 
     private func cueAt(_ videoId: String, _ position: Double) {
-        player.cue(videoId, start: position)
+        player.cue(videoId, start: position, rate: local?.playback?.rate ?? defaultRate)
         loadedVideo = videoId
         lastTime = position
         positionedRev = local?.rev ?? 0
@@ -945,7 +1031,8 @@ public final class Coordinator: ObservableObject {
             pendingStart: pendingStart,
             playerError: playerError,
             notice: notice,
-            history: history
+            history: history,
+            defaultRate: defaultRate
         )
     }
 }
