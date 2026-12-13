@@ -2,8 +2,9 @@ Continue Watch __VERSION__: Mac ile Android arasında YouTube izleme senkronizas
 
 ## Bu sürümde
 
-- **Varsayılan oynatma hızı (Mac ve Android):** Ayarlar'dan seç; yeni başlattığın videolar doğrudan o hızla oynar. Diğer cihazda devam edince hız korunur.
-- **Android ana ekran widget'ı "Kaldığın yer":** Kaldığın sahnenin resmini gösterir, dokununca video telefonda kaldığı saniyeden başlar. Telefonda **Ayarlar → Ana ekrana ekle** ile eklenir. Mac'teki sahne resmini alabilmek için Mac uygulamasını da güncelle.
+- **Mac'te video yeniden oynuyor:** YouTube'daki bir değişiklik yüzünden Mac'te kaldığın saniyeden başlatılan videolar o saniyede donup kalıyordu (oynatıcı dönüyor ama görüntü ilerlemiyordu). Artık video yüklenir yüklenmez kaldığın saniyeye atlanır. Bu sırada kısa bir siyah ekran ve dönen simge görünür.
+- **Varsayılan oynatma hızı (Mac ve Android):** Ayarlar'dan seçtiğin hız, video o cihazda her başladığında uygulanır. YouTube oynatıcısının menüsünden hızı değiştirirsen o hız oturum boyunca iki cihazda da korunur.
+- **Android ana ekran widget'ı "Kaldığın yer":** Kaldığın sahnenin resmini gösterir, dokununca video telefonda kaldığı saniyeden başlar. Telefonda **Ayarlar → Ana ekrana ekle** ile eklenir.
 
 ## İndir
 

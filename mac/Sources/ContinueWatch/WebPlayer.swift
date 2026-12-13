@@ -55,7 +55,7 @@ final class WebPlayer: NSObject, PlayerPort, WKNavigationDelegate, WKUIDelegate,
         }
         pageReady = false
         let html = WebPlayer.loadPlayerHTML()
-            .replacingOccurrences(of: "/*CW_CONFIG*/", with: "window.CW_CONFIG={fs:1,platform:'mac'};")
+            .replacingOccurrences(of: "/*CW_CONFIG*/", with: "window.CW_CONFIG={fs:1,platform:'mac',seekStart:1};")
         // The base URL becomes the embedding origin/referrer YouTube requires.
         webView.loadHTMLString(html, baseURL: origin)
     }

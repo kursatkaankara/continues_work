@@ -156,6 +156,17 @@ native → JS: `cw.cue(id, t, r)`, `cw.load(id, t, r)`, `cw.play()`, `cw.pause()
 onaylayana kadar (en çok 8 sn) raporlarda istenen hız bildirilir. Uygulandıktan
 1,5 sn sonra kullanıcının YouTube menüsünden yaptığı değişiklik geçerli olur.
 
+**Başlangıç konumu (`CW_CONFIG.seekStart`, macOS).** WebKit'te, ortasından yüklenmeye
+başlayan bir YouTube videosu çoğu zaman o saniyede takılıp hiç oynamıyor (Aralık 2026'dan
+beri). Oynayan bir videoda ileri sarmak ise sorunsuz çalışıyor. Bu yüzden Mac'te `t > 1`
+olan `cue`/`load` çağrılarında video baştan yüklenir. Oynamaya başladığı anda `t`'ye
+atlanır. Bu sırada oynatıcı kısılır ve siyah bir örtüyle gizlenir. Uygulamaya `s = 3`
+(arabelleğe alıyor) ve `time = t` bildirilir, `s = 1` yalnızca video `t`'de oynarken
+gelir. Hâlâ oynamaya başlamamışken gelen `cw.seek(x)` yalnızca hedefi değiştirir.
+Atlama 10 sn içinde bitmezse örtü kaldırılır. Video 20 sn içinde oynamazsa örtü
+kaldırılır, ama hedef korunur. Uygulama bu sırada kapanırsa ses bir sonraki açılışta
+geri açılır.
+
 JS → native (JSON metin):
 
 | `t` | alanlar |

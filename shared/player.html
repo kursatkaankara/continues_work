@@ -7,11 +7,19 @@
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+    /* Hides the first moment of a video while it is moved to its start position. */
+    #cover { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000;
+             pointer-events: none; z-index: 2; }
+    #cover div { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -20px 0 0 -20px;
+                 border: 3px solid rgba(255, 255, 255, 0.25); border-top-color: #fff; border-radius: 50%;
+                 animation: cwspin 0.9s linear infinite; }
+    @keyframes cwspin { to { transform: rotate(360deg); } }
   </style>
   <script>/*CW_CONFIG*/</script>
 </head>
 <body>
 <div id="player"></div>
+<div id="cover"><div></div></div>
 <script>
 /*
  * Continue Watch – YouTube IFrame Player bridge.
@@ -35,6 +43,14 @@
   // so it is (re)applied when playback starts and reported as current until confirmed.
   var wantRate = null;
   var wantRateSince = 0;
+  // cfg.seekStart (macOS): in WebKit a YouTube video that starts loading at a later
+  // position often never starts (stuck at that position, seen since December 2026),
+  // while seeking a video that already plays works. So the video is loaded from the
+  // beginning and moved to its start position as soon as it plays. Meanwhile it is
+  // muted, covered and reported to the app as buffering at the start position.
+  var resume = null; // { at, phase: 'wait' | 'seek', since, muted, covered }
+  var cover = document.getElementById('cover');
+  var MUTE_FLAG = 'cw-muted-for-start';
 
   function post(msg) {
     var s = JSON.stringify(msg);
@@ -84,9 +100,71 @@
     return wantRate;
   }
 
+  function armResume(start) {
+    endResume();
+    if (cfg.seekStart && start > 1) resume = { at: start, phase: 'wait', since: 0, muted: false, covered: false };
+  }
+
+  // The video starts loading: keep its first moment out of sight and earshot.
+  function hideStart() {
+    if (!resume || resume.covered) return;
+    resume.covered = true;
+    resume.since = Date.now();
+    try {
+      if (!player.isMuted()) {
+        player.mute();
+        resume.muted = true;
+        try { localStorage.setItem(MUTE_FLAG, '1'); } catch (e) { /* ignore */ }
+      }
+    } catch (e) { /* ignore */ }
+    cover.style.display = 'block';
+  }
+
+  // Shows the video and gives the sound back; the start position stays pending.
+  function uncover() {
+    if (resume && resume.muted) {
+      resume.muted = false;
+      try { player.unMute(); } catch (e) { /* ignore */ }
+      try { localStorage.removeItem(MUTE_FLAG); } catch (e) { /* ignore */ }
+    }
+    if (resume) resume.covered = false;
+    cover.style.display = 'none';
+  }
+
+  function endResume() {
+    if (!resume) return;
+    uncover();
+    resume = null;
+  }
+
+  function playerState() {
+    try { return player.getPlayerState(); } catch (e) { return lastState; }
+  }
+
+  // Called often while a start position is pending: finishes it once the video plays
+  // there, and gives up (showing the video as it is) if that takes too long.
+  function checkResume() {
+    if (!resume || !resume.covered) return;
+    var age = Date.now() - resume.since;
+    if (resume.phase === 'seek') {
+      var t = 0;
+      try { t = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
+      if ((playerState() === 1 && t >= resume.at - 1.5) || age > 10000) {
+        endResume();
+        lastState = playerState();
+        post(snapshot('state'));
+      }
+    } else if (age > 20000) {
+      // Not playing after a long while (paused while starting, or stuck): stop
+      // hiding it, but still start at the position when it does play.
+      uncover();
+    }
+  }
+
   function snapshot(type) {
     var time = 0, dur = 0;
     try { time = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
+    if (resume) time = resume.at;
     try { dur = player.getDuration() || 0; } catch (e) { /* ignore */ }
     return { t: type, s: lastState, id: currentId(), time: time, dur: dur, rate: reportedRate() };
   }
@@ -116,24 +194,41 @@
   window.cw = {
     cue: function (id, start, rate) {
       run(function () {
-        player.cueVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) });
+        start = Math.max(0, start || 0);
+        armResume(start);
+        player.cueVideoById({ videoId: id, startSeconds: resume ? 0 : start });
         setWantRate(rate);
       });
     },
     load: function (id, start, rate) {
       run(function () {
-        player.loadVideoById({ videoId: id, startSeconds: Math.max(0, start || 0) });
+        start = Math.max(0, start || 0);
+        armResume(start);
+        player.loadVideoById({ videoId: id, startSeconds: resume ? 0 : start });
         setWantRate(rate);
       });
     },
     play: function () { run(function () { player.playVideo(); }); },
     pause: function () { run(function () { player.pauseVideo(); }); },
-    seek: function (t) { run(function () { player.seekTo(Math.max(0, t), true); }); },
-    stop: function () { run(function () { player.stopVideo(); }); },
+    seek: function (t) {
+      run(function () {
+        t = Math.max(0, t);
+        if (resume && resume.phase === 'wait') {
+          // Not playing yet: it starts at the new position instead.
+          resume.at = t;
+          if (t <= 1) endResume();
+          return;
+        }
+        if (resume) resume.at = t;
+        player.seekTo(t, true);
+      });
+    },
+    stop: function () { run(function () { endResume(); player.stopVideo(); }); },
     rate: function (r) { run(function () { setWantRate(r); }); },
     snap: function () { run(function () { post(snapshot('tick')); }); },
     resolvePlaylist: function (list, req) {
       run(function () {
+        endResume();
         finishResolve([], 'superseded');
         resolveReq = req;
         var started = Date.now();
@@ -173,18 +268,48 @@
       events: {
         onReady: function () {
           ready = true;
+          // The app quit while a video was muted for its start: give the sound back.
+          try {
+            if (localStorage.getItem(MUTE_FLAG)) {
+              localStorage.removeItem(MUTE_FLAG);
+              player.unMute();
+            }
+          } catch (e) { /* ignore */ }
           post({ t: 'ready' });
           var q = queue; queue = [];
           for (var i = 0; i < q.length; i++) { try { q[i](); } catch (e) { post({ t: 'log', msg: String(e) }); } }
         },
         onStateChange: function (e) {
-          lastState = e.data;
-          if ((e.data === 1 || e.data === 3) && wantRate !== null) {
+          var s = e.data;
+          if (resume && resume.phase === 'wait') {
+            if (s === 3 || s === 1) hideStart();
+            if (s === 1) {
+              // Playing from the beginning: now move to the start position.
+              resume.phase = 'seek';
+              resume.since = Date.now();
+              try { player.seekTo(resume.at, true); } catch (x) { endResume(); }
+              if (resume) s = 3;
+            } else if (s === 2 && resume.covered) {
+              // Paused before it got going: wait at the start position instead.
+              try { player.seekTo(resume.at, true); } catch (x) { /* ignore */ }
+              endResume();
+            }
+          } else if (resume && resume.phase === 'seek') {
+            if (s === 1) {
+              var t = 0;
+              try { t = player.getCurrentTime() || 0; } catch (x) { /* ignore */ }
+              if (t >= resume.at - 1.5) endResume(); else s = 3;
+            } else if (s === 2 || s === 0) {
+              endResume();
+            }
+          }
+          lastState = s;
+          if ((s === 1 || s === 3) && wantRate !== null) {
             if (!wantRateSince) wantRateSince = Date.now();
             applyWantRate();
           }
           post(snapshot('state'));
-          if (e.data === 1 || e.data === 5) sendMeta();
+          if (s === 1 || s === 5) sendMeta();
         },
         onPlaybackRateChange: function (e) {
           // A different speed picked in YouTube's own menu wins over the requested one.
@@ -194,6 +319,7 @@
           post(snapshot('tick'));
         },
         onError: function (e) {
+          endResume();
           if (resolveReq !== null) { finishResolve([], 'error ' + e.data); return; }
           post({ t: 'error', code: e.data, id: currentId() });
         }
@@ -203,6 +329,8 @@
 
   // Position heartbeat while playing.
   setInterval(function () { if (ready && lastState === 1) post(snapshot('tick')); }, 1000);
+  // Finishing (or giving up) a pending start position.
+  setInterval(function () { if (ready && resume) checkResume(); }, 250);
 
   // Report if the IFrame API could not be loaded (offline, blocked, ...).
   setTimeout(function () {
